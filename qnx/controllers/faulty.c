@@ -12,6 +12,7 @@
  */
 #include <stdint.h>
 #include <sys/neutrino.h>
+#include <sys/syspage.h>
 #include "balance_v2.h"
 
 #define FAULT_CRASH    1
