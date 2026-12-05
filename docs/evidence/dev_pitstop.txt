@@ -1,0 +1,18 @@
+PitStop  tick 192463  t=192.5 s
+  active    balance v2.0
+  standby   balance v2.0
+  candidate -
+  phase     idle
+  robot     tilt +0.83 deg  x -0.000 m  force +0.57 N  upright
+  live loop jitter max 1618.0 us | MsgSend p99 16.0 us max 120.0 us | misses 0
+  history   promotions 5  rejects 3  rollbacks 1  failovers 1  safety-net armed
+
+ 1028118   1 data/pitstop/bin/plantd       60r RECEIVE        1                           
+ 1028118   2 data/pitstop/bin/plantd       63f RECEIVE        2                           
+ 1040407   1 data/pitstop/bin/pitstopd     10r RECEIVE        1                           
+ 1040407   2 data/pitstop/bin/pitstopd     60f RECEIVE        2                           
+ 1040407   3 data/pitstop/bin/pitstopd     30f CONDVAR        (0x1876e92028)              
+ 1040407   4 data/pitstop/bin/pitstopd     10f NANOSLEEP                                  
+ 1048601   1 data/pitstop/bin/telemd       25f SIGWAITINFO                                
+ 1122322   1 data/pitstop/bin/balance_v2   30f RECEIVE        1                           
+ 1200130   1 data/pitstop/bin/balance_v2   60f RECEIVE        1                           

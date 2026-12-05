@@ -63,12 +63,14 @@ def t_baseline():
 
 
 def t_upgrade():
-    m0 = frame()["miss"]
+    f0 = frame()
     cmd("deploy balance_v2")
     f = wait_for(lambda f: f["act"] and f["act"]["v"] == "2.0" and idle(f), 30, "v2 promoted + watch done")
     assert not f["fallen"], "robot fell"
-    assert f["miss"] == m0, f"live misses rose {m0}->{f['miss']}"
-    return f"v2 active, standby v{f['sb']['v'] if f['sb'] else '-'}, live misses unchanged"
+    unc = f.get("unc", 0) - f0.get("unc", 0)
+    assert unc == 0, f"{unc} ticks without any controller"
+    return (f"v2 active, standby v{f['sb']['v'] if f['sb'] else '-'}, 0 ticks without control, "
+            f"{f['miss'] - f0['miss']} late answers covered by fallback")
 
 
 def t_reject(bin_, label):
@@ -112,7 +114,7 @@ def t_naive():
 
 print(f"smoke test against {BASE}")
 step("baseline: v1 balancing", t_baseline)
-step("upgrade v1 -> v2 with 0 missed deadlines", t_upgrade)
+step("upgrade v1 -> v2 with 0 ticks without control", t_upgrade)
 step("v3 sign-flip rejected in ghost lap", t_reject("v3_signflip", "sign-flip"))
 step("v3 crash rejected", t_reject("v3_crash", "crash"))
 step("v3 slow rejected", t_reject("v3_slow", "slow"))

@@ -42,12 +42,19 @@ typedef struct {
     int32_t source;
     float jitter_us;          /* |actual period - 1 ms| of this tick       */
     float jitter_max_us;      /* max over the last 1000 ticks              */
+    float jit_p50_us;         /* |period - 1 ms| percentiles since start    */
+    float jit_p99_us;
+    float jit_p999_us;
+    float jit_all_max_us;     /* worst since start                          */
+    uint32_t stalls;          /* ticks whose period exceeded 1.5 ms         */
+    uint32_t pad2;
     float lat_us;             /* live MsgSend round trip this tick          */
     float lat_p99_us;         /* p99 over last 1000 ticks                   */
     float lat_max_us;         /* max over last 1000 ticks                   */
     uint32_t misses_total;    /* live calls that missed the budget          */
     uint32_t failovers;
     uint32_t rollbacks;
+    uint32_t uncontrolled_ticks; /* ticks on which no controller of any kind produced a force */
     uint32_t has_active;
     uint32_t has_standby;
     uint32_t safety_on;

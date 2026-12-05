@@ -12,7 +12,7 @@ A balancing robot runs a 1 kHz control loop on QNX. You deploy a new controller 
 
 Broken releases are caught before they touch the robot: a crash, a missed deadline, or a sign error. A release that only fails after it has taken control is rolled back. `kill -9` on the active controller hands over to the standby in the same tick. The usual "stop old, start new" upgrade is included as a baseline, and it drops the robot.
 
-> **Status (5 Dec 2026):** the design and all demo scenarios are validated offline (`host/sim`). The dashboard is tested end to end against a UI mock. **The QNX build and the measurements on QNX are next** (see `docs/PLAN.md`). This README will carry the real numbers.
+> **Status (5 Dec 2026): builds with `qcc` and runs on QNX OS 8.0 (QEMU x86_64, KVM).** All 8 scenarios pass on the target, with 0 ticks without control. Under a CPU storm on every core, the loop's timing percentiles don't move (p50 25 µs, p99 235 µs jitter; controller round trip p99 28 µs). Details, raw logs and caveats are in [`docs/RESULTS.md`](docs/RESULTS.md).
 
 ## Why QNX
 

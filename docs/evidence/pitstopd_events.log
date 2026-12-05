@@ -1,0 +1,35 @@
+[    0.000] pitstopd up: 1 kHz live loop (prio 60), safety net in control, budget 300 us
+[    2.011] deploy balance_v1: spawned pid 1064984 (start-up 0 ms), old version stays in control
+[    2.013] balance v1.0 ready -> GHOST LAP: driving a digital twin, kicks at 0.5 s and 1.5 s
+[    5.023] ghost lap PASSED (max tilt 7.3 deg, 0 misses) -> SYNC: cold start on live data
+[    5.223] PROMOTED balance v1.0 at tick 5204, replacing safety-net. Ticks without control so far: 0
+[   10.225] balance v1.0 confirmed after 5 s watch; built-in safety net stays armed
+[   16.179] deploy balance_v2: spawned pid 1097730 (start-up 1500 ms), old version stays in control
+[   17.684] balance v2.0 ready -> GHOST LAP: driving a digital twin, kicks at 0.5 s and 1.5 s
+[   20.684] ghost lap PASSED (max tilt 5.9 deg, 0 misses) -> SYNC: cold start on live data
+[   20.884] PROMOTED balance v2.0 at tick 20864, replacing balance v1.0. Ticks without control so far: 0
+[   25.885] balance v2.0 confirmed after 5 s watch; v1.0 kept as warm standby
+[   26.102] deploy v3_signflip: spawned pid 1097746 (start-up 1500 ms), old version stays in control
+[   27.607] balance v3.0-signflip ready -> GHOST LAP: driving a digital twin, kicks at 0.5 s and 1.5 s
+[   27.749] REJECTED balance v3.0-signflip: ghost twin tipped to -12.0 deg at t=0.14 s. Robot never noticed.
+[   27.801] deploy v3_crash: spawned pid 1101842 (start-up 1500 ms), old version stays in control
+[   29.306] balance v3.0-crash ready -> GHOST LAP: driving a digital twin, kicks at 0.5 s and 1.5 s
+[   30.812] REJECTED balance v3.0-crash: stopped answering at t=1.50 s (crashed or hung). Robot never noticed.
+[   30.929] deploy v3_slow: spawned pid 1105938 (start-up 1500 ms), old version stays in control
+[   32.433] balance v3.0-slow ready -> GHOST LAP: driving a digital twin, kicks at 0.5 s and 1.5 s
+[   32.838] REJECTED balance v3.0-slow: missed 6 deadlines (budget 300 us, worst 1077 us). Robot never noticed.
+[   33.037] deploy v3_timebomb: spawned pid 1110034 (start-up 1500 ms), old version stays in control
+[   34.541] balance v3.0-timebomb ready -> GHOST LAP: driving a digital twin, kicks at 0.5 s and 1.5 s
+[   37.541] ghost lap PASSED (max tilt 5.9 deg, 0 misses) -> SYNC: state handed over
+[   37.741] PROMOTED balance v3.0-timebomb at tick 37721, replacing balance v2.0. Ticks without control so far: 0
+[   41.812] ROLLBACK: balance v3.0-timebomb left the envelope (tilt -6.1 deg) -> balance v2.0 back in control at tick 41791
+[   43.881] deploy balance_v2: spawned pid 1118226 (start-up 1500 ms), old version stays in control
+[   45.384] balance v2.0 ready -> GHOST LAP: driving a digital twin, kicks at 0.5 s and 1.5 s
+[   48.384] ghost lap PASSED (max tilt 6.1 deg, 0 misses) -> SYNC: state handed over
+[   48.584] PROMOTED balance v2.0 at tick 48564, replacing balance v2.0. Ticks without control so far: 0
+[   53.585] balance v2.0 confirmed after 5 s watch; v2.0 kept as warm standby
+[   53.704] operator: kill -9 active (pid 1118226)
+[   53.705] balance v2.0 DIED at tick 53684 -> standby took over in the same tick
+[   54.761] NAIVE restart: old controller stopped, starting balance_v2 (no PitStop)
+[   56.267] naive restart done: robot had NO controller for 1506 ms -> it fell
+[   56.443] robot reset

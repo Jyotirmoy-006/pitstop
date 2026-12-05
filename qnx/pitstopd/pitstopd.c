@@ -47,7 +47,9 @@ extern char **environ;
 #define LIVE_PRIO        60
 #define SHADOW_PRIO      30
 #define CTL_BASE_PRIO    10     /* controllers idle here; they inherit the caller's prio */
-#define HOG_PRIO         15
+#define HOG_PRIO         9      /* just below the default priority (10) of sshd and shells, so
+                                 * the target stays reachable during the storm; the live loop
+                                 * (60) and controllers it calls are far above either way */
 #define BUDGET_US        300    /* compute budget per call                               */
 #define GHOST_MS         3000
 #define SYNC_MS          200
@@ -62,6 +64,8 @@ extern char **environ;
 #define LAT_WIN          1000
 #define LAT_BIN_US       2.0f
 #define LAT_BINS         201
+#define JH_BIN_US        5.0f   /* cumulative timer-jitter histogram: 0..5 ms in 5 us bins */
+#define JH_BINS          1001
 
 typedef struct {
     int used;
@@ -300,6 +304,11 @@ static void *live_thread(void *arg)
     float p99 = 0, latmax = 0, jitmax = 0;
     uint64_t last_ns = 0;
     uint32_t misses_total = 0;
+    uint32_t uncontrolled = 0;
+    static uint32_t jh[JH_BINS];
+    uint64_t jh_n = 0;
+    uint32_t stalls = 0;
+    float jp50 = 0, jp99 = 0, jp999 = 0, jmax_all = 0;
     uint64_t t0_ns = rt_now_ns();
 
     for (;;) {
@@ -395,8 +404,34 @@ static void *live_thread(void *arg)
 
         if (isfinite(u)) {
             plant_set(cp_clampf(u, -CP_FMAX, CP_FMAX));
+        } else {
+            uncontrolled++;     /* measured, not assumed: nobody drove the motor this tick */
         }
         /* no source: no command -> plantd's actuator watchdog cuts the motor after 20 ms */
+
+        /* ---- cumulative timer-jitter histogram (skip the first tick: no previous period) ---- */
+        if (tick > 1) {
+            unsigned jb = (unsigned)(jitter / JH_BIN_US);
+            jh[jb >= JH_BINS ? JH_BINS - 1 : jb]++;
+            jh_n++;
+            if (jitter > jmax_all) {
+                jmax_all = jitter;
+            }
+            if (jitter > 500.0f) {      /* period > 1.5 ms: at least one tick was skipped */
+                stalls++;
+            }
+            if (tick % 100 == 0) {
+                uint64_t acc = 0;
+                int got50 = 0, got99 = 0, got999 = 0;
+                for (unsigned b = 0; b < JH_BINS; b++) {
+                    acc += jh[b];
+                    float v = (float)(b + 1) * JH_BIN_US;
+                    if (!got50 && acc * 100 >= jh_n * 50) { jp50 = v; got50 = 1; }
+                    if (!got99 && acc * 100 >= jh_n * 99) { jp99 = v; got99 = 1; }
+                    if (!got999 && acc * 1000 >= jh_n * 999) { jp999 = v; got999 = 1; break; }
+                }
+            }
+        }
 
         /* ---- statistics over the last LAT_WIN ticks ---- */
         unsigned bin = (unsigned)(lat / LAT_BIN_US);
@@ -444,12 +479,18 @@ static void *live_thread(void *arg)
         L->source = src;
         L->jitter_us = jitter;
         L->jitter_max_us = jitmax;
+        L->jit_p50_us = jp50;
+        L->jit_p99_us = jp99;
+        L->jit_p999_us = jp999;
+        L->jit_all_max_us = jmax_all;
+        L->stalls = stalls;
         L->lat_us = lat;
         L->lat_p99_us = p99;
         L->lat_max_us = latmax;
         L->misses_total = misses_total;
         L->failovers = g.failovers;
         L->rollbacks = g.rollbacks;
+        L->uncontrolled_ticks = uncontrolled;
         L->has_active = g.active != NULL;
         L->has_standby = g.standby != NULL;
         if (g.active) ctl_to_telem(g.active, &L->active);
@@ -625,11 +666,14 @@ static void handle_command(char *line)
         }
     } else if (strcmp(a1, "load") == 0) {
         if (strcmp(a2, "on") == 0 && g.hog_pid <= 0) {
-            char *extra[] = { "-n", "4", NULL };
+            int ncpu = _syspage_ptr->num_cpu;
+            char nbuf[8];
+            snprintf(nbuf, sizeof(nbuf), "%d", ncpu);
+            char *extra[] = { "-n", nbuf, NULL };
             g.hog_pid = spawn_prog("hog", extra, HOG_PRIO);
             if (g.hog_pid > 0) {
                 T->sh.load_on = 1;
-                ev(EV_WARN, "CPU storm ON: 4 busy threads at prio %d on every core", HOG_PRIO);
+                ev(EV_WARN, "CPU storm ON: %d busy threads at prio %d, one per core", ncpu, HOG_PRIO);
             }
         } else if (strcmp(a2, "off") == 0 && g.hog_pid > 0) {
             kill(g.hog_pid, SIGKILL);
@@ -648,7 +692,7 @@ static void *shadow_thread(void *arg)
     cp_state_t ghost = { 0 };
     cp_rng_t grng = { 0x2545F4914F6CDD1DULL };
     float ghost_t = 0, ghost_u = 0, ghost_max = 0, du_sum = 0;
-    uint32_t ghost_miss = 0, sync_miss = 0, sync_n = 0, ghost_k = 0;
+    uint32_t ghost_miss = 0, ghost_consec = 0, sync_miss = 0, sync_n = 0, ghost_k = 0;
     char lb[64];
 
     for (;;) {
@@ -694,7 +738,8 @@ static void *shadow_thread(void *arg)
         ctl_t *active = g.active;
         ctl_t *standby = g.standby;
         int phase = g.phase;
-        uint64_t ph_ticks = seen - g.phase_tick;
+        /* the live thread may already be a tick ahead of `seen`: never let this go negative */
+        uint64_t ph_ticks = seen > g.phase_tick ? seen - g.phase_tick : 0;
         pthread_mutex_unlock(&g.lock);
 
         /* ---- upgrade pipeline ---- */
@@ -706,6 +751,7 @@ static void *shadow_thread(void *arg)
                 ghost_k = 0;
                 ghost_max = 0;
                 ghost_miss = 0;
+                ghost_consec = 0;
                 pthread_mutex_lock(&g.lock);
                 g.phase = PH_GHOST;
                 g.phase_tick = seen;
@@ -722,8 +768,11 @@ static void *shadow_thread(void *arg)
             int rc = ctl_call(cand, PIT_F_GHOST, ghost_t, &ghost, &uc, &lat);
             if (rc == ETIMEDOUT) {
                 ghost_miss++;
+                ghost_consec++;
                 uc = 0;                         /* a late answer is no answer */
-            } else if (rc != 0) {
+            } else if (rc == 0) {
+                ghost_consec = 0;
+            } else {
                 char why[80];
                 snprintf(why, sizeof(why), "crashed during ghost lap at t=%.2f s", ghost_t);
                 reject_candidate(why);
@@ -739,9 +788,15 @@ static void *shadow_thread(void *arg)
                 ghost_max = fabsf(ghost.th);
             }
             if (ghost_miss > GHOST_MAX_MISSES) {
-                char why[80];
-                snprintf(why, sizeof(why), "missed %u deadlines (budget %d us, worst %.0f us)",
-                         ghost_miss, BUDGET_US, cand->lat_max_us);
+                char why[96];
+                if (ghost_consec == ghost_miss) {
+                    /* every miss in a row after normal operation: it died or hung */
+                    snprintf(why, sizeof(why), "stopped answering at t=%.2f s (crashed or hung)",
+                             (ghost_k - ghost_consec) * CP_DT);
+                } else {
+                    snprintf(why, sizeof(why), "missed %u deadlines (budget %d us, worst %.0f us)",
+                             ghost_miss, BUDGET_US, cand->lat_max_us);
+                }
                 reject_candidate(why);
             } else if (fabsf(ghost.th) > GHOST_MAX_RAD) {
                 char why[80];
@@ -802,8 +857,8 @@ static void *shadow_thread(void *arg)
                 pthread_mutex_unlock(&g.lock);
                 T->sh.promotions++;
                 T->sh.sync_mean_du = sync_n ? du_sum / (float)sync_n : 0;
-                ev(EV_GOOD, "PROMOTED %s at tick %llu, replacing %s. 0 ticks without control.",
-                   nw, (unsigned long long)at, old);
+                ev(EV_GOOD, "PROMOTED %s at tick %llu, replacing %s. Ticks without control so far: %u",
+                   nw, (unsigned long long)at, old, T->live.uncontrolled_ticks);
             }
             break;
         }
@@ -816,9 +871,13 @@ static void *shadow_thread(void *arg)
                 g.phase = PH_IDLE;
                 g.watch_until = 0;
                 pthread_mutex_unlock(&g.lock);
-                ev(EV_GOOD, "%s confirmed after %d s watch; %s kept as warm standby",
-                   ctl_label(active, lb, sizeof(lb)), WATCH_MS / 1000,
-                   standby ? standby->version : "safety net");
+                if (standby) {
+                    ev(EV_GOOD, "%s confirmed after %d s watch; v%s kept as warm standby",
+                       ctl_label(active, lb, sizeof(lb)), WATCH_MS / 1000, standby->version);
+                } else {
+                    ev(EV_GOOD, "%s confirmed after %d s watch; built-in safety net stays armed",
+                       ctl_label(active, lb, sizeof(lb)), WATCH_MS / 1000);
+                }
                 break;
             }
             pthread_mutex_unlock(&g.lock);
@@ -878,7 +937,7 @@ static void *shadow_thread(void *arg)
         pthread_mutex_lock(&g.lock);
         seq_begin(&S->seq);
         S->phase = g.phase;
-        uint64_t pt = seen - g.phase_tick;
+        uint64_t pt = seen > g.phase_tick ? seen - g.phase_tick : 0;
         S->progress = g.phase == PH_GHOST ? ghost_t / (GHOST_MS / 1000.0f)
                     : g.phase == PH_SYNC  ? (float)pt / SYNC_MS
                     : g.phase == PH_WATCH ? (float)pt / WATCH_MS

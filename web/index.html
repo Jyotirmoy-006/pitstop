@@ -103,6 +103,7 @@
         <div class="stat" id="s-jit"><div class="n">–</div><div class="l">timer jitter max, µs</div></div>
         <div class="stat" id="s-p99"><div class="n">–</div><div class="l">controller MsgSend p99, µs</div></div>
         <div class="stat" id="s-miss"><div class="n">–</div><div class="l">live deadline misses</div></div>
+        <div class="stat" id="s-unc"><div class="n">–</div><div class="l">ticks without any controller</div></div>
         <div class="stat" id="s-hist"><div class="n">–</div><div class="l">promoted · rejected · rolled back</div></div>
       </div>
       <canvas id="lat"></canvas>
@@ -214,6 +215,7 @@ function updatePanels() {
   stat("#s-jit", s.jitmax.toFixed(0), s.jitmax < 200);
   stat("#s-p99", s.p99.toFixed(0), s.p99 < 300);
   stat("#s-miss", s.miss, s.miss === 0);
+  stat("#s-unc", s.unc === undefined ? "–" : s.unc, s.unc === 0);
   $("#s-hist .n").textContent = `${s.prom} · ${s.rej} · ${s.rb}`;
   $("#btn-load").classList.toggle("on", !!s.load);
   $("#btn-load").textContent = s.load ? "CPU storm: ON" : "CPU storm";
