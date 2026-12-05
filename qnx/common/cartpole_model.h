@@ -11,6 +11,7 @@
 #define PITSTOP_CARTPOLE_MODEL_H
 
 #include <math.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #define CP_MC      1.0f    /* cart mass, kg            */

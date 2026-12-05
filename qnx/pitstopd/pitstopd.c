@@ -28,6 +28,7 @@
 #include <string.h>
 #include <unistd.h>
 #include <devctl.h>
+#include <sys/iofunc.h>      /* must precede dispatch.h so RESMGR_OCB_T is iofunc_ocb_t */
 #include <sys/dispatch.h>
 #include <sys/iofunc.h>
 #include <sys/mman.h>
@@ -95,7 +96,7 @@ static pthread_mutex_t ev_lock = PTHREAD_MUTEX_INITIALIZER;
 static slog2_buffer_t slog_buf;
 static int slog_ok;
 static int plant_fd = -1;
-static char bindir[PATH_MAX] = "/data/pitstop/bin";
+static char bindir[512] = "/data/pitstop/bin";
 static unsigned ctl_cpu_mask = 0x6, live_cpu_mask = 0x1;
 static uint64_t cps;
 static volatile uint64_t cur_tick;
