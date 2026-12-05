@@ -1,0 +1,125 @@
+#!/usr/bin/env python3
+"""
+End-to-end smoke test of the PitStop demo through the dashboard HTTP API.
+Works against the real QNX target (telemd, default http://localhost:8080) or the UI mock.
+
+    python host/smoke_test.py [base_url]
+
+Runs: v2 upgrade -> sign-flip rejected -> crash rejected -> slow rejected -> time-bomb rolled back
+      -> kill -9 active -> naive restart, and checks each outcome from the telemetry stream.
+"""
+import json
+import sys
+import time
+import urllib.request
+
+BASE = sys.argv[1].rstrip("/") if len(sys.argv) > 1 else "http://localhost:8080"
+
+
+def cmd(c):
+    req = urllib.request.Request(BASE + "/api/cmd", data=c.encode(), method="POST")
+    with urllib.request.urlopen(req, timeout=5) as r:
+        return r.status
+
+
+def frame():
+    with urllib.request.urlopen(BASE + "/events", timeout=5) as r:
+        while True:
+            line = r.readline().decode()
+            if line.startswith("data: "):
+                return json.loads(line[6:])
+
+
+def wait_for(pred, timeout, what):
+    t0 = time.time()
+    while time.time() - t0 < timeout:
+        f = frame()
+        if pred(f):
+            return f
+        time.sleep(0.2)
+    raise AssertionError(f"timeout waiting for: {what}")
+
+
+def idle(f):
+    return f["ph"] == 0 and not f["cand"] and not f["watch"]
+
+
+results = []
+
+
+def step(name, fn):
+    try:
+        detail = fn()
+        results.append((True, name, detail or ""))
+    except Exception as e:  # noqa: BLE001
+        results.append((False, name, str(e)))
+    print(("PASS " if results[-1][0] else "FAIL ") + name + ("  " + results[-1][2] if results[-1][2] else ""),
+          flush=True)
+
+
+def t_baseline():
+    f = wait_for(lambda f: f["act"] and idle(f), 30, "v1 active and pipeline idle")
+    return f"active v{f['act']['v']}, tilt {f['th'] * 57.3:.2f} deg"
+
+
+def t_upgrade():
+    m0 = frame()["miss"]
+    cmd("deploy balance_v2")
+    f = wait_for(lambda f: f["act"] and f["act"]["v"] == "2.0" and idle(f), 30, "v2 promoted + watch done")
+    assert not f["fallen"], "robot fell"
+    assert f["miss"] == m0, f"live misses rose {m0}->{f['miss']}"
+    return f"v2 active, standby v{f['sb']['v'] if f['sb'] else '-'}, live misses unchanged"
+
+
+def t_reject(bin_, label):
+    def run():
+        r0 = frame()["rej"]
+        cmd(f"deploy {bin_}")
+        f = wait_for(lambda f: f["rej"] > r0 and idle(f), 30, f"{label} rejected")
+        assert f["act"]["v"] == "2.0" and not f["fallen"]
+        return "rejected, v2 still in control"
+    return run
+
+
+def t_timebomb():
+    rb0 = frame()["rb"]
+    cmd("deploy v3_timebomb")
+    f = wait_for(lambda f: f["rb"] > rb0 and idle(f), 40, "time-bomb rolled back")
+    assert f["act"] and f["act"]["v"] == "2.0", "v2 not back in control"
+    time.sleep(2)
+    f = frame()
+    assert not f["fallen"], "robot fell after rollback"
+    return f"rolled back to v2, tilt now {f['th'] * 57.3:.2f} deg"
+
+
+def t_kill():
+    fo0 = frame()["fo"]
+    cmd("deploy balance_v2")          # make sure a warm standby exists
+    wait_for(lambda f: idle(f) and f["sb"], 30, "standby present")
+    cmd("kill active")
+    f = wait_for(lambda f: f["fo"] > fo0, 5, "failover")
+    time.sleep(1)
+    f = frame()
+    assert not f["fallen"], "robot fell after kill"
+    return f"failover done, in control: {f['act']['v'] if f['act'] else 'safety net'}"
+
+
+def t_naive():
+    cmd("naive balance_v2")
+    f = wait_for(lambda f: f["ph"] == 0 and f["gap"] > 0, 20, "naive restart complete")
+    return f"uncontrolled gap {f['gap']:.0f} ms, fallen={bool(f['fallen'])}"
+
+
+print(f"smoke test against {BASE}")
+step("baseline: v1 balancing", t_baseline)
+step("upgrade v1 -> v2 with 0 missed deadlines", t_upgrade)
+step("v3 sign-flip rejected in ghost lap", t_reject("v3_signflip", "sign-flip"))
+step("v3 crash rejected", t_reject("v3_crash", "crash"))
+step("v3 slow rejected", t_reject("v3_slow", "slow"))
+step("v3 time-bomb rolled back", t_timebomb)
+step("kill -9 active -> same-tick failover", t_kill)
+step("naive restart baseline", t_naive)
+cmd("reset")
+ok = all(r[0] for r in results)
+print("\nALL PASSED" if ok else "\nFAILURES")
+sys.exit(0 if ok else 1)

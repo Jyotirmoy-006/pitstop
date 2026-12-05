@@ -1,0 +1,465 @@
+/*
+ * telemd - low-priority web front end for PitStop, running on QNX.
+ *
+ *   GET  /            dashboard (static file from the www directory)
+ *   GET  /events      Server-Sent Events, 30 frames/s, JSON telemetry from shared memory
+ *   GET  /api/status  plain-text status (same as: cat /dev/pitstop)
+ *   POST /api/cmd     body is one command line, written to /dev/pitstop
+ *
+ * It runs at priority 25, below the live loop (60) and the shadow pipeline (30), and only
+ * reads shared memory, so a browser can never disturb the robot.
+ *
+ * SPDX-License-Identifier: MIT
+ */
+#include <errno.h>
+#include <fcntl.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+#include <signal.h>
+#include <netinet/in.h>
+#include <arpa/inet.h>
+#include <sys/mman.h>
+#include <sys/select.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/time.h>
+
+#include "../common/pitstop_proto.h"
+#include "../common/pitstop_telem.h"
+#include "../common/rtutil.h"
+
+#define MAXCLI 16
+#define TELEMD_PRIO 25
+
+typedef struct {
+    int fd;
+    int sse;
+    uint64_t ev_seen;
+    size_t rlen;
+    char rbuf[4096];
+} client_t;
+
+static client_t cli[MAXCLI];
+static const pit_telem_t *T;
+static char wwwdir[256] = "/data/pitstop/www";
+
+static void cli_close(client_t *c)
+{
+    if (c->fd >= 0) {
+        close(c->fd);
+    }
+    memset(c, 0, sizeof(*c));
+    c->fd = -1;
+}
+
+static int write_all(int fd, const char *p, size_t n)
+{
+    while (n > 0) {
+        ssize_t w = write(fd, p, n);
+        if (w < 0) {
+            if (errno == EINTR) {
+                continue;
+            }
+            return -1;
+        }
+        p += w;
+        n -= (size_t)w;
+    }
+    return 0;
+}
+
+static void reply(int fd, const char *status, const char *ctype, const char *body, size_t blen)
+{
+    char hdr[256];
+    int n = snprintf(hdr, sizeof(hdr),
+                     "HTTP/1.1 %s\r\nContent-Type: %s\r\nContent-Length: %zu\r\n"
+                     "Cache-Control: no-cache\r\nConnection: close\r\n\r\n",
+                     status, ctype, blen);
+    write_all(fd, hdr, (size_t)n);
+    if (blen) {
+        write_all(fd, body, blen);
+    }
+}
+
+static void serve_file(int fd, const char *name, const char *ctype)
+{
+    char path[512];
+    snprintf(path, sizeof(path), "%s/%s", wwwdir, name);
+    int f = open(path, O_RDONLY);
+    struct stat sb;
+    if (f < 0 || fstat(f, &sb) != 0 || sb.st_size > 4 * 1024 * 1024) {
+        if (f >= 0) {
+            close(f);
+        }
+        reply(fd, "404 Not Found", "text/plain", "not found\n", 10);
+        return;
+    }
+    char *buf = malloc((size_t)sb.st_size + 1);
+    ssize_t r = buf ? read(f, buf, (size_t)sb.st_size) : -1;
+    close(f);
+    if (r < 0) {
+        free(buf);
+        reply(fd, "500 Internal Server Error", "text/plain", "read error\n", 11);
+        return;
+    }
+    reply(fd, "200 OK", ctype, buf, (size_t)r);
+    free(buf);
+}
+
+static void do_cmd(int fd, const char *body, size_t len)
+{
+    char line[96];
+    if (len == 0 || len >= sizeof(line)) {
+        reply(fd, "400 Bad Request", "text/plain", "bad command\n", 12);
+        return;
+    }
+    for (size_t i = 0; i < len; i++) {
+        unsigned char ch = (unsigned char)body[i];
+        if (ch < 0x20 || ch > 0x7e) {      /* printable ASCII only */
+            reply(fd, "400 Bad Request", "text/plain", "bad command\n", 12);
+            return;
+        }
+        line[i] = (char)ch;
+    }
+    line[len] = '\0';
+    if (strncmp(line, "register", 8) == 0) {   /* only controllers may register */
+        reply(fd, "403 Forbidden", "text/plain", "forbidden\n", 10);
+        return;
+    }
+    int d = open(PITSTOP_DEV, O_WRONLY);
+    if (d < 0 || write(d, line, len) != (ssize_t)len) {
+        const char *e = strerror(errno);
+        if (d >= 0) {
+            close(d);
+        }
+        reply(fd, "409 Conflict", "text/plain", e, strlen(e));
+        return;
+    }
+    close(d);
+    reply(fd, "200 OK", "text/plain", "ok\n", 3);
+}
+
+static void do_status(int fd)
+{
+    char buf[1100];
+    int d = open(PITSTOP_DEV, O_RDONLY);
+    ssize_t n = d >= 0 ? read(d, buf, sizeof(buf)) : -1;
+    if (d >= 0) {
+        close(d);
+    }
+    if (n < 0) {
+        reply(fd, "503 Service Unavailable", "text/plain", "pitstopd not running\n", 21);
+        return;
+    }
+    reply(fd, "200 OK", "text/plain", buf, (size_t)n);
+}
+
+/* case-insensitive header lookup inside [buf, end); returns pointer to the value */
+static const char *find_header(const char *buf, const char *end, const char *name)
+{
+    size_t nl = strlen(name);
+    for (const char *p = buf; p + nl <= end; p++) {
+        size_t i = 0;
+        while (i < nl) {
+            char a = p[i], b = name[i];
+            if (a >= 'A' && a <= 'Z') {
+                a = (char)(a - 'A' + 'a');
+            }
+            if (a != b) {
+                break;
+            }
+            i++;
+        }
+        if (i == nl) {
+            return p + nl;
+        }
+    }
+    return NULL;
+}
+
+/* returns 1 if the connection stays open as an SSE stream */
+static int handle_request(client_t *c)
+{
+    char *end = strstr(c->rbuf, "\r\n\r\n");
+    if (end == NULL) {
+        return 2;   /* need more data */
+    }
+    char method[8] = "", path[128] = "";
+    sscanf(c->rbuf, "%7s %127s", method, path);
+    size_t hlen = (size_t)(end + 4 - c->rbuf);
+
+    if (strcmp(method, "GET") == 0) {
+        if (strcmp(path, "/") == 0 || strcmp(path, "/index.html") == 0) {
+            serve_file(c->fd, "index.html", "text/html; charset=utf-8");
+        } else if (strcmp(path, "/events") == 0) {
+            const char *h = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n"
+                            "Cache-Control: no-cache\r\nConnection: keep-alive\r\n\r\n";
+            write_all(c->fd, h, strlen(h));
+            c->sse = 1;
+            c->ev_seen = T->ev_head > 20 ? T->ev_head - 20 : 0;
+            fcntl(c->fd, F_SETFL, fcntl(c->fd, F_GETFL) | O_NONBLOCK);
+            return 1;
+        } else if (strcmp(path, "/api/status") == 0) {
+            do_status(c->fd);
+        } else {
+            reply(c->fd, "404 Not Found", "text/plain", "not found\n", 10);
+        }
+        return 0;
+    }
+    if (strcmp(method, "POST") == 0 && strcmp(path, "/api/cmd") == 0) {
+        size_t clen = 0;
+        const char *cl = find_header(c->rbuf, end, "content-length:");
+        if (cl) {
+            clen = (size_t)strtoul(cl, NULL, 10);
+        }
+        if (clen > sizeof(c->rbuf) - hlen - 1) {
+            reply(c->fd, "413 Payload Too Large", "text/plain", "too large\n", 10);
+            return 0;
+        }
+        if (c->rlen < hlen + clen) {
+            return 2;
+        }
+        do_cmd(c->fd, c->rbuf + hlen, clen);
+        return 0;
+    }
+    reply(c->fd, "405 Method Not Allowed", "text/plain", "no\n", 3);
+    return 0;
+}
+
+/* ---------------------------------------------------------------- telemetry -> JSON */
+static void read_live(telem_live_t *o)
+{
+    for (int i = 0; i < 100; i++) {
+        uint32_t s1 = T->live.seq;
+        if (s1 & 1) {
+            continue;
+        }
+        __sync_synchronize();
+        memcpy(o, (const void *)&T->live, sizeof(*o));
+        __sync_synchronize();
+        if (T->live.seq == s1) {
+            return;
+        }
+    }
+}
+
+static void read_sh(telem_shadow_t *o)
+{
+    for (int i = 0; i < 100; i++) {
+        uint32_t s1 = T->sh.seq;
+        if (s1 & 1) {
+            continue;
+        }
+        __sync_synchronize();
+        memcpy(o, (const void *)&T->sh, sizeof(*o));
+        __sync_synchronize();
+        if (T->sh.seq == s1) {
+            return;
+        }
+    }
+}
+
+static size_t json_str(char *o, size_t cap, const char *s, size_t maxlen)
+{
+    size_t n = 0;
+    if (cap < 3) {
+        return 0;
+    }
+    o[n++] = '"';
+    for (size_t i = 0; i < maxlen && s[i] && n + 7 < cap; i++) {
+        unsigned char ch = (unsigned char)s[i];
+        if (ch == '"' || ch == '\\') {
+            o[n++] = '\\';
+            o[n++] = (char)ch;
+        } else if (ch < 0x20) {
+            n += (size_t)snprintf(o + n, cap - n, "\\u%04x", ch);
+        } else {
+            o[n++] = (char)ch;
+        }
+    }
+    o[n++] = '"';
+    o[n] = '\0';
+    return n;
+}
+
+static size_t json_ctl(char *o, size_t cap, int has, const telem_ctl_t *c)
+{
+    if (!has) {
+        return (size_t)snprintf(o, cap, "null");
+    }
+    size_t n = (size_t)snprintf(o, cap, "{\"n\":");
+    n += json_str(o + n, cap - n, c->name, sizeof(c->name));
+    n += (size_t)snprintf(o + n, cap - n, ",\"v\":");
+    n += json_str(o + n, cap - n, c->version, sizeof(c->version));
+    n += (size_t)snprintf(o + n, cap - n,
+                          ",\"pid\":%d,\"calls\":%u,\"miss\":%u,\"lat\":%.1f,\"latmax\":%.1f}",
+                          (int)c->pid, c->calls, c->misses, c->lat_last_us, c->lat_max_us);
+    return n;
+}
+
+static size_t build_frame(char *o, size_t cap, uint64_t *ev_seen)
+{
+    telem_live_t L;
+    telem_shadow_t S;
+    read_live(&L);
+    read_sh(&S);
+    size_t n = (size_t)snprintf(o, cap,
+        "data: {\"tick\":%llu,\"t\":%.3f,\"x\":%.4f,\"xd\":%.4f,\"th\":%.5f,\"thd\":%.4f,"
+        "\"f\":%.3f,\"fallen\":%u,\"src\":%d,\"jit\":%.1f,\"jitmax\":%.1f,\"lat\":%.1f,"
+        "\"p99\":%.1f,\"latmax\":%.1f,\"miss\":%u,\"fo\":%u,\"rb\":%u,\"safety\":%u,"
+        "\"watch\":%u,\"wp\":%.3f,\"act\":",
+        (unsigned long long)L.tick, L.t, L.s.x, L.s.xd, L.s.th, L.s.thd, L.force, L.fallen,
+        L.source, L.jitter_us, L.jitter_max_us, L.lat_us, L.lat_p99_us, L.lat_max_us,
+        L.misses_total, L.failovers, L.rollbacks, L.safety_on, L.watch, L.watch_progress);
+    n += json_ctl(o + n, cap - n, (int)L.has_active, &L.active);
+    n += (size_t)snprintf(o + n, cap - n, ",\"sb\":");
+    n += json_ctl(o + n, cap - n, (int)L.has_standby, &L.standby);
+    n += (size_t)snprintf(o + n, cap - n, ",\"ph\":%d,\"pp\":%.3f,\"cand\":", S.phase, S.progress);
+    n += json_ctl(o + n, cap - n, (int)S.has_cand, &S.cand);
+    n += (size_t)snprintf(o + n, cap - n,
+        ",\"ghost\":{\"on\":%u,\"t\":%.3f,\"x\":%.4f,\"th\":%.5f,\"f\":%.3f,\"max\":%.2f},"
+        "\"prom\":%u,\"rej\":%u,\"load\":%u,\"gap\":%.0f,\"ev\":[",
+        S.ghost_on, S.ghost_t, S.ghost.x, S.ghost.th, S.ghost_force, S.ghost_max_tilt_deg,
+        S.promotions, S.rejects, S.load_on, S.naive_gap_ms);
+
+    uint64_t head = T->ev_head;
+    uint64_t from = *ev_seen;
+    if (head - from > 16) {
+        from = head - 16;
+    }
+    int first = 1;
+    for (uint64_t i = from; i < head && n + 300 < cap; i++) {
+        telem_event_t e;
+        memcpy(&e, (const void *)&T->ev[i % TELEM_EVENTS], sizeof(e));
+        if (e.seq != i + 1) {
+            continue;
+        }
+        n += (size_t)snprintf(o + n, cap - n, "%s{\"s\":%llu,\"t\":%.3f,\"l\":%d,\"m\":",
+                              first ? "" : ",", (unsigned long long)e.seq, e.t, e.level);
+        n += json_str(o + n, cap - n, e.text, sizeof(e.text));
+        n += (size_t)snprintf(o + n, cap - n, "}");
+        first = 0;
+    }
+    *ev_seen = head;
+    n += (size_t)snprintf(o + n, cap - n, "]}\n\n");
+    return n;
+}
+
+int main(int argc, char **argv)
+{
+    int port = 8080, opt;
+    while ((opt = getopt(argc, argv, "p:w:")) != -1) {
+        if (opt == 'p') port = atoi(optarg);
+        if (opt == 'w') snprintf(wwwdir, sizeof(wwwdir), "%s", optarg);
+    }
+    signal(SIGPIPE, SIG_IGN);
+    rt_set_prio(TELEMD_PRIO);
+
+    int sfd = -1;
+    for (int i = 0; i < 100 && sfd < 0; i++) {
+        sfd = shm_open(PITSTOP_SHM, O_RDONLY, 0);
+        if (sfd < 0) {
+            usleep(100000);
+        }
+    }
+    if (sfd < 0) {
+        perror("telemd: shm_open (is pitstopd running?)");
+        return EXIT_FAILURE;
+    }
+    T = mmap(NULL, sizeof(pit_telem_t), PROT_READ, MAP_SHARED, sfd, 0);
+    close(sfd);
+    if (T == MAP_FAILED || T->magic != TELEM_MAGIC || T->size != sizeof(pit_telem_t)) {
+        fprintf(stderr, "telemd: telemetry layout mismatch\n");
+        return EXIT_FAILURE;
+    }
+
+    int ls = socket(AF_INET, SOCK_STREAM, 0);
+    int one = 1;
+    setsockopt(ls, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
+    struct sockaddr_in sa;
+    memset(&sa, 0, sizeof(sa));
+    sa.sin_family = AF_INET;
+    sa.sin_port = htons((uint16_t)port);
+    sa.sin_addr.s_addr = htonl(INADDR_ANY);
+    if (ls < 0 || bind(ls, (struct sockaddr *)&sa, sizeof(sa)) != 0 || listen(ls, 8) != 0) {
+        perror("telemd: listen");
+        return EXIT_FAILURE;
+    }
+    for (int i = 0; i < MAXCLI; i++) {
+        cli[i].fd = -1;
+    }
+    printf("telemd: dashboard on port %d (prio %d)\n", port, TELEMD_PRIO);
+    fflush(stdout);
+
+    static char frame[8192];
+    uint64_t next_ns = rt_now_ns();
+    for (;;) {
+        fd_set rf;
+        FD_ZERO(&rf);
+        FD_SET(ls, &rf);
+        int maxfd = ls;
+        for (int i = 0; i < MAXCLI; i++) {
+            if (cli[i].fd >= 0 && !cli[i].sse) {
+                FD_SET(cli[i].fd, &rf);
+                if (cli[i].fd > maxfd) maxfd = cli[i].fd;
+            }
+        }
+        uint64_t now = rt_now_ns();
+        uint64_t wait_ns = next_ns > now ? next_ns - now : 0;
+        struct timeval tv = { (time_t)(wait_ns / 1000000000ULL), (long)((wait_ns % 1000000000ULL) / 1000) };
+        int nr = select(maxfd + 1, &rf, NULL, NULL, &tv);
+
+        if (nr > 0 && FD_ISSET(ls, &rf)) {
+            int cfd = accept(ls, NULL, NULL);
+            if (cfd >= 0) {
+                int placed = 0;
+                for (int i = 0; i < MAXCLI && !placed; i++) {
+                    if (cli[i].fd < 0) {
+                        memset(&cli[i], 0, sizeof(cli[i]));
+                        cli[i].fd = cfd;
+                        placed = 1;
+                    }
+                }
+                if (!placed) {
+                    close(cfd);
+                }
+            }
+        }
+        for (int i = 0; nr > 0 && i < MAXCLI; i++) {
+            client_t *c = &cli[i];
+            if (c->fd < 0 || c->sse || !FD_ISSET(c->fd, &rf)) {
+                continue;
+            }
+            ssize_t r = read(c->fd, c->rbuf + c->rlen, sizeof(c->rbuf) - 1 - c->rlen);
+            if (r <= 0) {
+                cli_close(c);
+                continue;
+            }
+            c->rlen += (size_t)r;
+            c->rbuf[c->rlen] = '\0';
+            int res = handle_request(c);
+            if (res == 0 || (res == 2 && c->rlen >= sizeof(c->rbuf) - 1)) {
+                cli_close(c);
+            }
+        }
+
+        now = rt_now_ns();
+        if (now >= next_ns) {
+            next_ns = now + 33000000ULL;    /* ~30 frames per second */
+            for (int i = 0; i < MAXCLI; i++) {
+                client_t *c = &cli[i];
+                if (c->fd < 0 || !c->sse) {
+                    continue;
+                }
+                size_t n = build_frame(frame, sizeof(frame), &c->ev_seen);
+                ssize_t w = write(c->fd, frame, n);
+                if (w != (ssize_t)n) {       /* slow or gone browser: drop it */
+                    cli_close(c);
+                }
+            }
+        }
+    }
+    return EXIT_SUCCESS;
+}
