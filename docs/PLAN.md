@@ -35,7 +35,7 @@ Reboot the QNX VM (`host/wsl/pitstop.sh down && host/wsl/pitstop.sh up && host/w
 ## Video script (2:50)
 
 1. **0:00–0:15, problem.** "A ventilator, a factory robot, a car: you can't reboot them to update the controller." The robot balancing on the dashboard, QNX shell visible.
-2. **0:15–0:45, the PitStop upgrade.** `echo deploy balance_v2 > /dev/pitstop`. The ghost robot appears and survives two kicks, then sync and swap. The "ticks without control" counter stays at 0.
+2. **0:15–0:45, the PitStop upgrade.** `echo deploy balance_v2 > /dev/pitstop`. The ghost robot appears and runs its 24 s test at 4× speed (kicks, side wind, a hard kick, settle), then sync and swap. The "ticks without control" counter stays at 0.
 3. **0:45–1:10, bad releases.** Sign-flip: the ghost falls, the real robot never notices. Time bomb: promoted, then rolled back within the same tick. `kill -9`: the standby takes over in the same tick.
 4. **1:10–1:25, baseline.** The same upgrade done the usual way: 1.5 s without control; the robot falls in most runs (retake if it survives, and say so).
 5. **1:25–2:20, the AI pit crew.** Click "hold the centre in wind" with the wind on and the cart drifting about 1 m. Code streams in from the local model, then sandbox, qcc, ghost lap, swap; the cart returns to centre (0.98 → 0.04 m). Then type "log every reading to a file": the sandbox blocks it, and the robot never notices.

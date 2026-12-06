@@ -9,7 +9,7 @@ Robots, infusion pumps, factory lines and cars can't be switched off to install 
 PitStop is a real-time upgrade system for a 1 kHz control loop on QNX. A balancing robot (cart and inverted pole, simulated) keeps running while you deploy a new controller. PitStop then:
 
 1. **Starts it next to the old one.** The old version stays in control during start-up.
-2. **Runs a ghost lap.** The new version drives a *digital twin* of the robot, forked from the real robot's current state, through a scripted test with two kicks. The dashboard shows the ghost next to the real robot.
+2. **Runs a ghost lap.** The new version drives a *digital twin* of the robot, forked from the real robot's current state, through 24 s of scripted test: kicks both ways, an 8 s side wind, a harder kick, and a quiet settle that checks for growing oscillation. It sees the twin through noisy sensors. The twin is a simulation, so PitStop runs it at 4× real time on spare CPUs; it takes about 6 s and can't disturb the live loop. The dashboard shows the ghost next to the real robot.
 3. **Syncs.** The old version hands over its internal state, and the new one runs on live sensor data for 200 ms.
 4. **Swaps at a tick boundary.** No tick goes without control.
 5. **Watches for 5 s.** If the robot leaves its ±6° envelope, PitStop rolls back within the same tick to the previous version, which it kept running as a warm standby.

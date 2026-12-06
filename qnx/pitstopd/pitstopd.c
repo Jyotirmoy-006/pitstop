@@ -51,7 +51,9 @@ extern char **environ;
                                  * the target stays reachable during the storm; the live loop
                                  * (60) and controllers it calls are far above either way */
 #define BUDGET_US        300    /* compute budget per call                               */
-#define GHOST_MS         3000
+#define GHOST_LEN_S      24.0f      /* twin time of the scripted test (kicks, wind, hard kick, settle) */
+#define GHOST_SPEED      4          /* twin steps per pass: runs at 4x real time, ~6 s on the wall */
+#define GHOST_END_M      2.2f       /* twin cart beyond this hits the end stop: reject */
 #define SYNC_MS          200
 #define WATCH_MS         5000
 #define REG_TIMEOUT_MS   8000
@@ -773,6 +775,9 @@ static void *shadow_thread(void *arg)
     cp_rng_t grng = { 0x2545F4914F6CDD1DULL };
     float ghost_t = 0, ghost_u = 0, ghost_max = 0, du_sum = 0;
     uint32_t ghost_miss = 0, ghost_consec = 0, sync_miss = 0, sync_n = 0, ghost_k = 0;
+    float ghost_ss1 = 0, ghost_ss2 = 0, ghost_settle_rms = 0;
+    uint32_t ghost_n1 = 0, ghost_n2 = 0;
+    int ghost_stage = 0;
     char lb[64];
 
     for (;;) {
@@ -830,13 +835,16 @@ static void *shadow_thread(void *arg)
                 ghost_t = 0;
                 ghost_k = 0;
                 ghost_max = 0;
+                ghost_ss1 = ghost_ss2 = 0;
+                ghost_n1 = ghost_n2 = 0;
+                ghost_stage = 1;
                 ghost_miss = 0;
                 ghost_consec = 0;
                 pthread_mutex_lock(&g.lock);
                 g.phase = PH_GHOST;
                 g.phase_tick = seen;
                 pthread_mutex_unlock(&g.lock);
-                ev(EV_INFO, "%s ready -> GHOST LAP: driving a digital twin, kicks at 0.5 s and 1.5 s",
+                ev(EV_INFO, "%s ready -> GHOST LAP: 24 s on the digital twin at 4x speed (kicks, side wind, hard kick, settle)",
                    ctl_label(cand, lb, sizeof(lb)));
             } else if (ph_ticks > ms_to_ticks(REG_TIMEOUT_MS)) {
                 reject_candidate("did not start");
@@ -844,46 +852,81 @@ static void *shadow_thread(void *arg)
             break;
 
         case PH_GHOST: {
-            float uc = 0, lat = 0;
-            int rc = ctl_call(cand, PIT_F_GHOST, ghost_t, &ghost, &uc, &lat);
-            if (rc == ETIMEDOUT) {
-                ghost_miss++;
-                ghost_consec++;
-                uc = 0;                         /* a late answer is no answer */
-            } else if (rc == 0) {
-                ghost_consec = 0;
-            } else {
-                char why[80];
-                snprintf(why, sizeof(why), "crashed during ghost lap at t=%.2f s", ghost_t);
-                reject_candidate(why);
-                break;
-            }
-            if (ghost_k == 500) ghost.thd += 0.8f;     /* scripted test: kick at 0.5 s ... */
-            if (ghost_k == 1500) ghost.thd -= 0.8f;    /* ... and the other way at 1.5 s   */
-            cp_step(&ghost, uc, &grng);
-            ghost_u = uc;
-            ghost_k++;
-            ghost_t = ghost_k * CP_DT;
-            if (fabsf(ghost.th) > ghost_max) {
-                ghost_max = fabsf(ghost.th);
-            }
-            if (ghost_miss > GHOST_MAX_MISSES) {
-                char why[96];
-                if (ghost_consec == ghost_miss) {
-                    /* every miss in a row after normal operation: it died or hung */
-                    snprintf(why, sizeof(why), "stopped answering at t=%.2f s (crashed or hung)",
-                             (ghost_k - ghost_consec) * CP_DT);
+            /* The twin is a simulation, so it runs faster than real time: GHOST_SPEED steps per
+             * pass of this thread, at priority 30 on CPUs 1-2. 24 s of scripted test in ~6 s. */
+            int verdict = 0;                    /* 0 running, 1 passed, -1 rejected */
+            char why[112] = "";
+            for (int step = 0; step < GHOST_SPEED && verdict == 0; step++) {
+                /* scenario: kicks, a steady side wind, a harder kick, then a quiet settle */
+                float tt = ghost_k * CP_DT;
+                if (ghost_k == 1000) ghost.thd += 0.8f;
+                if (ghost_k == 3000) ghost.thd -= 0.8f;
+                if (ghost_k == 15000) ghost.thd += 1.2f;
+                float wind = (tt >= 5.0f && tt < 13.0f) ? 1.0f : 0.0f;
+                ghost_stage = tt < 5.0f ? 1 : tt < 13.0f ? 2 : tt < 16.0f ? 3 : 4;
+                /* the candidate sees the twin through noisy sensors */
+                cp_state_t seen_s = ghost;
+                seen_s.x += 0.001f * cp_rng_gauss(&grng);
+                seen_s.th += 0.00175f * cp_rng_gauss(&grng);
+                seen_s.thd += 0.0105f * cp_rng_gauss(&grng);
+
+                float uc = 0, lat = 0;
+                int rc = ctl_call(cand, PIT_F_GHOST, tt, &seen_s, &uc, &lat);
+                if (rc == ETIMEDOUT) {
+                    ghost_miss++;
+                    ghost_consec++;
+                    uc = 0;                     /* a late answer is no answer */
+                } else if (rc == 0) {
+                    ghost_consec = 0;
                 } else {
-                    snprintf(why, sizeof(why), "missed %u deadlines (budget %d us, worst %.0f us)",
-                             ghost_miss, BUDGET_US, cand->lat_max_us);
+                    snprintf(why, sizeof(why), "crashed during ghost lap at t=%.2f s", tt);
+                    verdict = -1;
+                    break;
                 }
+                cp_step(&ghost, uc + wind, &grng);
+                ghost_u = uc;
+                ghost_k++;
+                ghost_t = ghost_k * CP_DT;
+                float th = fabsf(ghost.th);
+                if (th > ghost_max) {
+                    ghost_max = th;
+                }
+                if (ghost_t >= 16.0f && ghost_t < 20.0f) { ghost_ss1 += th * th; ghost_n1++; }
+                else if (ghost_t >= 20.0f)                { ghost_ss2 += th * th; ghost_n2++; }
+
+                /* misses: more than 5 AND more than 0.1% of calls (VM pauses alone cause a few) */
+                if (ghost_miss > GHOST_MAX_MISSES && ghost_miss * 1000u > ghost_k) {
+                    if (ghost_consec == ghost_miss) {
+                        snprintf(why, sizeof(why), "stopped answering at t=%.2f s (crashed or hung)",
+                                 (ghost_k - ghost_consec) * CP_DT);
+                    } else {
+                        snprintf(why, sizeof(why), "missed %u deadlines (budget %d us, worst %.0f us)",
+                                 ghost_miss, BUDGET_US, cand->lat_max_us);
+                    }
+                    verdict = -1;
+                } else if (th > GHOST_MAX_RAD) {
+                    snprintf(why, sizeof(why), "ghost twin tipped to %.1f deg at t=%.2f s%s",
+                             ghost.th * 57.29578f, ghost_t, wind > 0 ? " (side wind)" : "");
+                    verdict = -1;
+                } else if (fabsf(ghost.x) > GHOST_END_M) {
+                    snprintf(why, sizeof(why), "ghost twin ran into the end stop at t=%.2f s%s",
+                             ghost_t, wind > 0 ? " (side wind)" : "");
+                    verdict = -1;
+                } else if (ghost_t >= GHOST_LEN_S) {
+                    float r1 = ghost_n1 ? sqrtf(ghost_ss1 / ghost_n1) * 57.29578f : 0;
+                    float r2 = ghost_n2 ? sqrtf(ghost_ss2 / ghost_n2) * 57.29578f : 0;
+                    if (r2 > 1.5f * r1 && r2 > 1.5f) {
+                        snprintf(why, sizeof(why), "oscillation growing in the settle phase (%.1f -> %.1f deg rms)", r1, r2);
+                        verdict = -1;
+                    } else {
+                        ghost_settle_rms = r2;
+                        verdict = 1;
+                    }
+                }
+            }
+            if (verdict < 0) {
                 reject_candidate(why);
-            } else if (fabsf(ghost.th) > GHOST_MAX_RAD) {
-                char why[80];
-                snprintf(why, sizeof(why), "ghost twin tipped to %.1f deg at t=%.2f s",
-                         ghost.th * 57.29578f, ghost_t);
-                reject_candidate(why);
-            } else if (ghost_t >= GHOST_MS / 1000.0f) {
+            } else if (verdict > 0) {
                 /* passed: import the state of the controller in charge, then sync on live data */
                 pit_blob_t blob;
                 memset(&blob, 0, sizeof(blob));
@@ -899,13 +942,12 @@ static void *shadow_thread(void *arg)
                 g.phase = PH_SYNC;
                 g.phase_tick = seen;
                 pthread_mutex_unlock(&g.lock);
-                ev(EV_GOOD, "ghost lap PASSED (max tilt %.1f deg, %u misses) -> SYNC: %s",
-                   ghost_max * 57.29578f, ghost_miss,
-                   (blob.schema && res == 0) ? "state handed over" : "cold start on live data");
+                ev(EV_GOOD, "ghost lap PASSED: %.0f s twin, max tilt %.1f deg, settle %.2f deg rms, "
+                   "%u late of %u -> SYNC: %s", GHOST_LEN_S, ghost_max * 57.29578f, ghost_settle_rms,
+                   ghost_miss, ghost_k, (blob.schema && res == 0) ? "state handed over" : "cold start");
             }
             break;
         }
-
         case PH_SYNC: {
             float uc = 0, lat = 0;
             int rc = ctl_call(cand, PIT_F_LIVE, t, &s, &uc, &lat);
@@ -1020,7 +1062,7 @@ static void *shadow_thread(void *arg)
         seq_begin(&S->seq);
         S->phase = g.phase;
         uint64_t pt = seen > g.phase_tick ? seen - g.phase_tick : 0;
-        S->progress = g.phase == PH_GHOST ? ghost_t / (GHOST_MS / 1000.0f)
+        S->progress = g.phase == PH_GHOST ? ghost_t / GHOST_LEN_S
                     : g.phase == PH_SYNC  ? (float)pt / SYNC_MS
                     : g.phase == PH_WATCH ? (float)pt / WATCH_MS
                     : g.phase == PH_WAIT_REG || g.phase == PH_NAIVE ? (float)pt / 1000.0f : 0.0f;
@@ -1031,6 +1073,9 @@ static void *shadow_thread(void *arg)
         S->ghost = ghost;
         S->ghost_force = ghost_u;
         S->ghost_max_tilt_deg = ghost_max * 57.29578f;
+        S->ghost_len = GHOST_LEN_S;
+        S->ghost_speed = GHOST_SPEED;
+        S->ghost_stage = g.phase == PH_GHOST ? ghost_stage : 0;
         seq_end(&S->seq);
         pthread_mutex_unlock(&g.lock);
     }

@@ -413,6 +413,7 @@ function addLog(e) {
 const BANNERS = [
   [/^PROMOTED (.+?) at tick (\d+)/, 1, (m) => ["PROMOTED", `${m[1]} took over at tick ${m[2]} · 0 ticks without control`]],
   [/^REJECTED (.+?): (.+?)\. Robot never noticed/, 3, (m) => ["REJECTED", `${m[1]}: ${m[2]}. The robot never noticed.`]],
+  [/^ghost lap PASSED: (.+?) ->/, 1, (m) => ["GHOST LAP PASSED", m[1]]],
   [/^ROLLBACK: (.+?) left the envelope/, 2, (m) => ["ROLLBACK", `${m[1]} left the ±6° envelope · previous version back in the same tick`]],
   [/^GUARD: (.+?) drove the robot to (-?[\d.]+) deg/, 3, (m) => ["GUARD", `${m[1]} reached ${m[2]}° after its watch · hard limit 12°, standby took over`]],
   [/^(.+?) DIED at tick (\d+)/, 2, (m) => ["FAILOVER", `${m[1]} died · standby took over in the same tick`]],
@@ -898,7 +899,9 @@ function hud(g, W) {
     x += w + 8;
   }
   if (s.ghost.on) {
-    const t = `GHOST LAP  ${s.ghost.t.toFixed(2)} / 3.00 s   twin max tilt ${s.ghost.max.toFixed(1)}°`;
+    const stage = ["", "kicks ±0.8", "side wind 1 N", "hard kick 1.2", "settle: is it stable?"][s.ghost.stg || 0] || "";
+    const t = `GHOST LAP ${s.ghost.spd || 1}× speed  ${s.ghost.t.toFixed(1)} / ${(s.ghost.len || 3).toFixed(0)} s twin   ` +
+              `${stage}   max tilt ${s.ghost.max.toFixed(1)}°`;
     g.font = "700 12px ui-monospace, Consolas, monospace";
     const w = g.measureText(t).width + 22;
     g.fillStyle = "rgba(8,30,38,.8)"; rr(g, 14, 60, w, 26, 6); g.fill();

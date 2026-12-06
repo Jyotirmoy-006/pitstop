@@ -472,9 +472,10 @@ static size_t build_frame(char *o, size_t cap, uint64_t *ev_seen)
     n += (size_t)snprintf(o + n, cap - n, ",\"ph\":%d,\"pp\":%.3f,\"cand\":", S.phase, S.progress);
     n += json_ctl(o + n, cap - n, (int)S.has_cand, &S.cand);
     n += (size_t)snprintf(o + n, cap - n,
-        ",\"ghost\":{\"on\":%u,\"t\":%.3f,\"x\":%.4f,\"th\":%.5f,\"f\":%.3f,\"max\":%.2f},"
+        ",\"ghost\":{\"on\":%u,\"t\":%.3f,\"x\":%.4f,\"th\":%.5f,\"f\":%.3f,\"max\":%.2f,\"len\":%.0f,\"spd\":%u,\"stg\":%u},"
         "\"prom\":%u,\"rej\":%u,\"load\":%u,\"gap\":%.0f",
         S.ghost_on, S.ghost_t, S.ghost.x, S.ghost.th, S.ghost_force, S.ghost_max_tilt_deg,
+        S.ghost_len, S.ghost_speed, S.ghost_stage,
         S.promotions, S.rejects, S.load_on, S.naive_gap_ms);
     n += json_ai(o + n, cap - n);
     n += (size_t)snprintf(o + n, cap - n, ",\"ev\":[");

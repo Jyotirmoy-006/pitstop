@@ -82,6 +82,9 @@ typedef struct {
     cp_state_t ghost;
     float ghost_force;
     float ghost_max_tilt_deg;
+    float ghost_len;          /* twin seconds in a ghost lap                  */
+    uint32_t ghost_speed;     /* twin steps per real tick                      */
+    uint32_t ghost_stage;     /* 1 kicks, 2 side wind, 3 hard kick, 4 settle   */
     float sync_mean_du;       /* mean |u_candidate - u_live| during sync, N */
     uint32_t promotions;
     uint32_t rejects;

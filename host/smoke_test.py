@@ -107,21 +107,25 @@ def t_kill():
 
 
 def t_drift():
-    """A controller that passes the ghost lap and the watch, then grows unstable. Only the
-    permanent 12 deg guard can catch it (host/sim/drift_check.py: 7-11 s after takeover)."""
+    """A controller with far too much integral action. The 3 s ghost lap used to pass it, and it
+    only failed 7-11 s after taking control. The 24 s ghost lap (wind, hard kick, settle) must
+    now reject it before it ever drives; if it ever got through, the 12 deg guard is the backstop."""
     f0 = frame()
     cmd("deploy v3_drift")
-    wait_for(lambda f: f["act"] and f["act"]["v"] == "3.0-drift" and idle(f), 30, "v3 drift promoted + watch passed")
-    t_promoted = time.time()
+    f = wait_for(lambda f: f["rej"] > f0["rej"] or (f["act"] and f["act"]["v"] == "3.0-drift"), 40,
+                 "v3 drift rejected or promoted")
+    if f["rej"] > f0["rej"]:
+        wait_for(idle, 10, "pipeline idle")
+        f = frame()
+        assert f["act"] and f["act"]["v"] != "3.0-drift" and not f["fallen"]
+        return f"rejected in the 24 s ghost lap, before it ever drove; {f['act']['n']} v{f['act']['v']} in control"
+    # it got through: the guard has to catch it
     wait_for(lambda f: f.get("gd", 0) > f0.get("gd", 0), 60, "guard trip")
-    caught_after = time.time() - t_promoted
-    time.sleep(3)                      # let the standby settle the robot
+    time.sleep(3)
     f = frame()
     assert not f["fallen"], "robot fell"
     assert f["act"] and f["act"]["v"] != "3.0-drift", "drift controller still in control"
-    return (f"passed ghost lap + watch, guard tripped {caught_after:.1f} s after the watch ended, "
-            f"{f['act']['n']} v{f['act']['v']} in control, robot upright")
-
+    return f"passed the ghost lap but the guard caught it; {f['act']['n']} v{f['act']['v']} in control"
 
 def t_actuator_truth():
     """Ground truth from plantd: steps with the motor cut while PitStop was in charge."""
@@ -161,7 +165,7 @@ step("v3 crash rejected", t_reject("v3_crash", "crash"))
 step("v3 slow rejected", t_reject("v3_slow", "slow"))
 step("v3 time-bomb rolled back (and how far it tilted)", t_timebomb_peak)
 step("kill -9 active -> same-tick failover", t_kill)
-step("v3 slow drift: passes ghost + watch, caught by the permanent guard", t_drift)
+step("v3 slow drift caught (24 s ghost lap, guard as backstop)", t_drift)
 step("actuator truth: no motor-cut steps under PitStop", t_actuator_truth)
 step("naive restart baseline", t_naive)
 cmd("reset")
