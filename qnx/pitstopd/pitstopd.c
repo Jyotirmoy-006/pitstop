@@ -404,9 +404,11 @@ static void *live_thread(void *arg)
 
         if (isfinite(u)) {
             plant_set(cp_clampf(u, -CP_FMAX, CP_FMAX));
-        } else {
-            uncontrolled++;     /* measured, not assumed: nobody drove the motor this tick */
+        } else if (safety) {
+            uncontrolled++;     /* measured, not assumed: PitStop was in charge and nobody drove the motor */
         }
+        /* with the safety net off (the deliberate "naive restart" baseline) gaps are the point of
+         * the demo and are reported by the naive-restart event instead of this counter */
         /* no source: no command -> plantd's actuator watchdog cuts the motor after 20 ms */
 
         /* ---- cumulative timer-jitter histogram (skip the first tick: no previous period) ---- */

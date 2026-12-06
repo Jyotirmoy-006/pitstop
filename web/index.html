@@ -47,6 +47,7 @@
   .stat .n { font: 600 20px ui-monospace, Consolas, monospace; }
   .stat .l { font-size: 11px; color: var(--dim); }
   .stat.good .n { color: var(--green); } .stat.bad .n { color: var(--red); }
+  .stat.warn .n { color: var(--amber); }
   #lat { height: 60px; margin-top: 8px; }
   .controls { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 14px; }
   .group { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
@@ -124,10 +125,10 @@
     <section class="panel">
       <h2>Real-time evidence (last 1000 ticks)</h2>
       <div class="stats">
-        <div class="stat" id="s-jit"><div class="n">–</div><div class="l">timer jitter max, µs</div></div>
+        <div class="stat" id="s-jit"><div class="n">–</div><div class="l" id="s-jit-l">timer jitter p99 since start, µs</div></div>
         <div class="stat" id="s-p99"><div class="n">–</div><div class="l">controller MsgSend p99, µs</div></div>
-        <div class="stat" id="s-miss"><div class="n">–</div><div class="l">live deadline misses</div></div>
-        <div class="stat" id="s-unc"><div class="n">–</div><div class="l">ticks without any controller</div></div>
+        <div class="stat" id="s-miss"><div class="n">–</div><div class="l">late answers, covered in the same tick</div></div>
+        <div class="stat" id="s-unc"><div class="n">–</div><div class="l">ticks without control under PitStop</div></div>
         <div class="stat" id="s-hist"><div class="n">–</div><div class="l">promoted · rejected · rolled back</div></div>
       </div>
       <canvas id="lat"></canvas>
@@ -312,20 +313,24 @@ function updatePanels() {
     fill.style.width = ph === p ? `${Math.min(100, (p === 4 ? s.wp : s.pp) * 100)}%` : "0";
   });
 
-  stat("#s-jit", s.jitmax.toFixed(0), s.jitmax < 200);
+  // green < 250 us; amber while the tick still lands inside its 1 ms period; red beyond that
+  stat("#s-jit", (s.jp99 || 0).toFixed(0), (s.jp99 || 0) < 250, (s.jp99 || 0) < 1000);
+  $("#s-jit-l").textContent = `timer jitter p99 since start, µs (worst ${(s.jall || 0).toFixed(0)}, ${s.stalls || 0} host stalls)`;
   stat("#s-p99", s.p99.toFixed(0), s.p99 < 300);
-  stat("#s-miss", s.miss, s.miss === 0);
+  stat("#s-miss", s.miss, s.miss === 0, s.unc === 0);
   stat("#s-unc", s.unc === undefined ? "–" : s.unc, s.unc === 0);
   $("#s-hist .n").textContent = `${s.prom} · ${s.rej} · ${s.rb}`;
   $("#btn-load").classList.toggle("on", !!s.load);
   $("#btn-load").textContent = s.load ? "CPU storm: ON" : "CPU storm";
   $("#btn-wind").classList.toggle("on", windOn);
 }
-function stat(id, v, good) {
+// good -> green; not good but covered -> amber; otherwise red
+function stat(id, v, good, covered = false) {
   const el = $(id);
   el.querySelector(".n").textContent = v;
   el.classList.toggle("good", good);
-  el.classList.toggle("bad", !good);
+  el.classList.toggle("warn", !good && covered);
+  el.classList.toggle("bad", !good && !covered);
 }
 
 /* ---------------- drawing ---------------- */

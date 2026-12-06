@@ -86,9 +86,11 @@ Control engineering notes (use the one that fits the goal):
         mem[0] = clampf(mem[0] + s->x * dt, -5.0f, 5.0f);
     and add  Ki * mem[0]  to the force. With the stock gains, Ki of about 0.2 to 0.4 holds the
     centre; 0.05 is too weak to matter and 0.8 or more makes the cart swing slowly and drift.
-  - Less motor force: lower the position and velocity gains, or limit the force with clampf. If the
-    angle gains get too small the pole falls.
-  - Faster recovery after a kick: raise the angle-rate gain (s->thd) and the angle gain moderately.
+  - Less motor force after a push: the force jump right after a push is mostly (rate gain) x (push),
+    so lower the s->thd gain. About 0.6x to 0.7x of the stock rate gain cuts the peak force by about
+    a third; the pole leans further but stays up. The integral and position gains barely matter here.
+  - Faster recovery after a push: raise the angle gain (s->th) AND the rate gain (s->thd) together,
+    about 2x each. Raising only one of them, or by less than 1.5x, makes almost no difference.
   - Your code MUST differ from the current controller; copying it does not meet any goal.
 
 Allowed C: float/int locals, + - * /, comparisons, if/else, ?:, return, mem[0]..mem[7], F_MAX and
@@ -134,6 +136,17 @@ class Target:
         self.events = []          # all events seen since start, in order
         self.frames = []          # (host_time, frame) ring for measurements
         threading.Thread(target=self._reader, daemon=True).start()
+        threading.Thread(target=self._heartbeat, daemon=True).start()
+
+    def _heartbeat(self):
+        """Empty status post every 2 s so the dashboard knows the pit crew is alive during long
+        steps (model loading, measurements). It carries no fields, so it changes nothing else."""
+        while True:
+            try:
+                self._post("/api/ai/status", "")
+            except Exception:  # noqa: BLE001
+                pass
+            time.sleep(2)
 
     def _reader(self):
         while True:
@@ -214,23 +227,35 @@ class Target:
             time.sleep(0.3)
         raise RuntimeError("PitStop stayed busy with another upgrade")
 
-    def kick_response(self, dv=0.5, seconds=4.0):
-        """Apply one standard kick (within what the ghost lap already proved: 0.8 rad/s) and
-        measure the response: peak motor force and time until the pole is back within 1 deg."""
-        time.sleep(1.0)
-        t_kick = time.time()
-        self.cmd(f"kick {dv}")
-        time.sleep(seconds)
-        with self.lock:
-            fr = [(t - t_kick, f) for (t, f) in self.frames if t >= t_kick]
-        if not fr:
-            raise RuntimeError("no telemetry during kick test")
-        out_of_band = [dt for dt, f in fr if abs(f["th"]) * 57.29578 > 1.0]
+    def kick_response(self, dv=0.8, seconds=4.0, repeats=2, band_deg=2.0):
+        """Standard push test: kick the pole (0.8 rad/s, the size the ghost lap already proves
+        safe), then measure the peak motor force and the time until the pole is back within
+        band_deg for good. Averaged over `repeats` kicks. Same test as host/sim/kick_check.py."""
+        runs = []
+        for _ in range(repeats):
+            time.sleep(1.0)
+            t_kick = time.time()
+            self.cmd(f"kick {dv}")
+            time.sleep(seconds)
+            with self.lock:
+                fr = [(t - t_kick, f) for (t, f) in self.frames if t >= t_kick]
+            if not fr:
+                raise RuntimeError("no telemetry during kick test")
+            out = [dt for dt, f in fr if abs(f["th"]) * 57.29578 > band_deg]
+            runs.append({
+                "peak_force": max(abs(f["f"]) for _, f in fr),
+                "recovery_s": max(out) if out else 0.0,
+                "max_tilt_deg": max(abs(f["th"]) for _, f in fr) * 57.29578,
+                "fallen": any(f["fallen"] for _, f in fr),
+            })
+            if runs[-1]["fallen"]:
+                break
+        n = len(runs)
         return {
-            "peak_force": max(abs(f["f"]) for _, f in fr),
-            "recovery_s": max(out_of_band) if out_of_band else 0.0,
-            "max_tilt_deg": max(abs(f["th"]) for _, f in fr) * 57.29578,
-            "fallen": any(f["fallen"] for _, f in fr),
+            "peak_force": sum(r["peak_force"] for r in runs) / n,
+            "recovery_s": sum(r["recovery_s"] for r in runs) / n,
+            "max_tilt_deg": max(r["max_tilt_deg"] for r in runs),
+            "fallen": any(r["fallen"] for r in runs),
         }
 
     def measure(self, seconds, settle_fraction=0.5):
@@ -278,7 +303,7 @@ def describe(check_kind, m):
         return (f"MEASURED ON THE LIVE ROBOT with this controller: after a standard push the motor peaks "
                 f"at {m['peak_force']:.2f} N. GOAL NOT MET (needs at least 20% less).")
     return (f"MEASURED ON THE LIVE ROBOT with this controller: after a standard push the pole is back "
-            f"within 1 deg after {m['recovery_s']:.2f} s. GOAL NOT MET (needs at least 20% faster).")
+            f"within 2 deg after {m['recovery_s']:.2f} s. GOAL NOT MET (needs at least 20% faster).")
 
 
 def build_prompt(base_body, goal, feedback, measured=""):
@@ -367,7 +392,9 @@ def watch_outcome(tgt, mark, n, timeout=45):
 
 
 # ------------------------------------------------------------------ one goal
-def run_goal(tgt, goal_in, model):
+def run_goal(tgt, goal_in, fast_model, strong_model=""):
+    """Attempts 1..N-1 use the fast model; the last attempt escalates to the strong model if set."""
+    model = fast_model
     preset = None
     key = goal_in[7:] if goal_in.startswith("preset:") else None
     if key in PRESETS:
@@ -409,6 +436,10 @@ def run_goal(tgt, goal_in, model):
 
     feedback = ""
     for attempt in range(1, MAX_ATTEMPTS + 1):
+        if attempt == MAX_ATTEMPTS and strong_model and strong_model != fast_model:
+            model = strong_model
+            tgt.note("info", f"escalating the last attempt to the stronger model {model}")
+        tgt.status(model=model)
         n = next_index()
         rec = {"n": n, "goal": goal, "model": model, "attempt": attempt, "base": base_label,
                "feedback_in": feedback}
@@ -502,8 +533,11 @@ def run_goal(tgt, goal_in, model):
             else:
                 limit = 0.8 * baseline["recovery_s"]
                 good = m["recovery_s"] <= limit and not m["fallen"]
-                result = (f"back within 1 deg {m['recovery_s']:.2f} s after a standard kick (goal <= "
-                          f"{limit:.2f} s; before this version {prev_metrics['recovery_s']:.2f} s)")
+                took = (f"back within 2 deg {m['recovery_s']:.2f} s after a standard kick"
+                        if m["recovery_s"] > 0 else
+                        f"the pole never left the 2 deg band after a standard kick (max {m['max_tilt_deg']:.1f} deg)")
+                result = (f"{took} (goal <= {limit:.2f} s; before this version "
+                          f"{prev_metrics['recovery_s']:.2f} s)")
             if not good:
                 fail("goal not met", f"ai v{n} is safe and in control, but {result}")
                 base_body, base_label, prev_metrics = body, f"ai v{n}", m
@@ -525,7 +559,10 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("mode", choices=["serve", "run", "presets"])
     ap.add_argument("goal", nargs="?", default="")
-    ap.add_argument("--model", default=os.environ.get("PITCREW_MODEL", "qwen2.5-coder:3b"))
+    ap.add_argument("--model", default=os.environ.get("PITCREW_MODEL", "qwen2.5-coder:3b"),
+                    help="fast model for the first attempts")
+    ap.add_argument("--strong-model", default=os.environ.get("PITCREW_STRONG_MODEL", "qwen2.5-coder:7b"),
+                    help="model for the last attempt; '' to disable escalation")
     a = ap.parse_args()
 
     if a.mode == "presets":
@@ -537,14 +574,15 @@ def main():
     if a.mode == "run":
         if not a.goal:
             ap.error("run needs a goal")
-        return 0 if run_goal(tgt, a.goal, a.model) else 1
-    log(f"pit crew ready: model {a.model}, target {TARGET}. Waiting for goals from the dashboard.")
+        return 0 if run_goal(tgt, a.goal, a.model, a.strong_model) else 1
+    log(f"pit crew ready: models {a.model} -> {a.strong_model or '(no escalation)'}, target {TARGET}. "
+        "Waiting for goals from the dashboard.")
     tgt.status(state="idle", model=a.model, msg="ready", attempt=0, max=MAX_ATTEMPTS)
     while True:
         g = tgt.next_goal()
         if g:
             try:
-                run_goal(tgt, g, a.model)
+                run_goal(tgt, g, a.model, a.strong_model)
             except Exception as e:  # noqa: BLE001 - keep serving
                 log(f"error: {e}")
                 tgt.status(state="failed", msg=f"pit crew error: {e}"[:190])
