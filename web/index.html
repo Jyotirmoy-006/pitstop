@@ -86,7 +86,7 @@
   .stage { padding-bottom: 12px; }
   .cell { position: relative; border-radius: 7px; overflow: hidden; border: 1px solid #07090c;
           box-shadow: inset 0 0 0 1px rgba(255,255,255,.03), inset 0 10px 30px rgba(0,0,0,.6); }
-  #scene { width: 100%; height: 440px; display: block; }
+  #scene { width: 100%; height: auto; aspect-ratio: 2.2 / 1; max-height: 600px; min-height: 360px; display: block; }  /* same framing at every window size */
   #banner { position: absolute; left: 50%; top: 16px; transform: translate(-50%, -12px); opacity: 0;
             padding: 9px 18px 9px 14px; border-radius: 8px; display: flex; align-items: center; gap: 10px;
             font: 700 15px ui-sans-serif, system-ui, sans-serif; letter-spacing: .3px; max-width: 80%;
