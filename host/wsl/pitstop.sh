@@ -5,8 +5,9 @@
 #   host/wsl/pitstop.sh up         boot the image (KVM, 4 CPUs); ssh -> :2222, dashboard -> :8080
 #   host/wsl/pitstop.sh deploy     copy binaries + dashboard to /data/pitstop and start the demo
 #   host/wsl/pitstop.sh ssh [cmd]  shell (or one command) on the target
-#   host/wsl/pitstop.sh down       stop the image
-#   host/wsl/pitstop.sh all        build + image + up + deploy
+#   host/wsl/pitstop.sh crew       start the AI pit crew (local model + qcc) for the dashboard
+#   host/wsl/pitstop.sh down       stop the pit crew and the image
+#   host/wsl/pitstop.sh all        build + image + up + deploy + crew
 # SPDX-License-Identifier: MIT
 set -euo pipefail
 
@@ -56,7 +57,7 @@ cmd_up() {
 
 cmd_deploy() {
     # running binaries can't be overwritten: stop the demo first
-    tssh "for p in hog telemd pitstopd plantd balance_v1 balance_v2 v3_crash v3_slow v3_signflip v3_timebomb; do slay -9 -f -Q \$p >/dev/null 2>&1; done; sleep 1; mkdir -p /data/pitstop/bin /data/pitstop/www"
+    tssh "mkdir -p /data/pitstop/bin /data/pitstop/www; for p in hog telemd pitstopd plantd balance_v1 balance_v2 v3_crash v3_slow v3_signflip v3_timebomb \$(cd /data/pitstop/bin && ls ai_* 2>/dev/null); do slay -9 -f -Q \$p >/dev/null 2>&1; done; sleep 1"
     scp "${SSH_OPTS[@]}" -P "$PORT" "$REPO/build/$ARCH/"* "root@127.0.0.1:/data/pitstop/bin/"
     scp "${SSH_OPTS[@]}" -P "$PORT" "$REPO/web/index.html" "root@127.0.0.1:/data/pitstop/www/"
     scp "${SSH_OPTS[@]}" -P "$PORT" "$REPO/qnx/scripts/start.sh" "root@127.0.0.1:/data/pitstop/"
@@ -64,7 +65,25 @@ cmd_deploy() {
 }
 
 cmd_down() {
+    cmd_crew_stop
     bash "$REPO/host/wsl/qemu_run.sh" stop
+}
+
+# AI pit crew: local model (Ollama) + qcc, takes goals from the dashboard
+cmd_crew() {
+    cmd_crew_stop
+    if ! curl -fsS http://127.0.0.1:11434/api/tags >/dev/null; then
+        echo "Ollama is not running (sudo systemctl start ollama)"; return 1
+    fi
+    nohup python3 -u "$REPO/host/pitcrew/pitcrew.py" serve ${PITCREW_MODEL:+--model "$PITCREW_MODEL"} \
+        > "$HOME/pitcrew.log" 2>&1 &
+    echo $! > "$HOME/pitcrew.pid"
+    sleep 2
+    tail -n 2 "$HOME/pitcrew.log"
+}
+
+cmd_crew_stop() {
+    if [ -f "$HOME/pitcrew.pid" ]; then kill "$(cat "$HOME/pitcrew.pid")" 2>/dev/null || true; rm -f "$HOME/pitcrew.pid"; fi
 }
 
 case "${1:-}" in
@@ -74,6 +93,8 @@ case "${1:-}" in
     deploy) cmd_deploy ;;
     ssh) shift; tssh "$@" ;;
     down) cmd_down ;;
-    all) cmd_build; cmd_image; cmd_up; cmd_deploy ;;
+    crew) cmd_crew ;;
+    crew-stop) cmd_crew_stop ;;
+    all) cmd_build; cmd_image; cmd_up; cmd_deploy; cmd_crew ;;
     *) sed -n '2,10p' "$0"; exit 1 ;;
 esac

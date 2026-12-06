@@ -187,56 +187,63 @@ def fmt(v):
     return ", ".join(f"{x:.4f}" for x in v)
 
 
-print("Linearised A:\n", np.round(A, 4))
-print("B:", np.round(B.T, 4))
-print("K_net =", fmt(K_net))
-print("K_v1  =", fmt(K_v1))
-print("K_v2  =", fmt(K_v2))
-
-ok = True
 GHOST_KICKS = ((0.5, 0.8), (1.5, -0.8))
-print("\nScenario checks")
 
-r = run([(0, Lqr(K_net))], 10, kicks=((2, 0.8),))
-ok &= check("safety net holds + survives kick", r["fell_at"] is None, f"max tilt {r['max_th_deg']:.2f} deg")
 
-r = run([(0, Lqr(K_v1))], 3, kicks=GHOST_KICKS)
-ok &= check("v1 passes ghost lap", r["fell_at"] is None and r["max_th_deg"] < 12, f"max tilt {r['max_th_deg']:.2f} deg")
+def main():
+    print("Linearised A:\n", np.round(A, 4))
+    print("B:", np.round(B.T, 4))
+    print("K_net =", fmt(K_net))
+    print("K_v1  =", fmt(K_v1))
+    print("K_v2  =", fmt(K_v2))
 
-r = run([(0, LqrI(K_v2))], 3, kicks=GHOST_KICKS)
-ok &= check("v2 passes ghost lap", r["fell_at"] is None and r["max_th_deg"] < 12, f"max tilt {r['max_th_deg']:.2f} deg")
+    ok = True
+    print("\nScenario checks")
 
-r1 = run([(0, Lqr(K_v1))], 20, wind=1.0)
-r2 = run([(0, LqrI(K_v2))], 20, wind=1.0)
-ok &= check("wind: v1 drifts off centre, v2 holds centre",
-            abs(r1["final"][0]) > 0.3 and abs(r2["final"][0]) < 0.05,
-            f"v1 x={r1['final'][0]:.3f} m, v2 x={r2['final'][0]:.3f} m")
+    r = run([(0, Lqr(K_net))], 10, kicks=((2, 0.8),))
+    ok &= check("safety net holds + survives kick", r["fell_at"] is None, f"max tilt {r['max_th_deg']:.2f} deg")
 
-r = run([(0, SignFlip(K_v2[:4]))], 3, kicks=GHOST_KICKS)
-ok &= check("sign-flip candidate fails ghost lap", r["fell_at"] is not None, f"fell at t={r['fell_at']}")
+    r = run([(0, Lqr(K_v1))], 3, kicks=GHOST_KICKS)
+    ok &= check("v1 passes ghost lap", r["fell_at"] is None and r["max_th_deg"] < 12, f"max tilt {r['max_th_deg']:.2f} deg")
 
-# naive restart: v1 in control, killed at t=2, v2 needs 1.5 s init -> uncontrolled gap
-r = run([(0, Lqr(K_v1)), (2.0, None), (3.5, LqrI(K_v2))], 6)
-ok &= check("naive restart (1.5 s gap) drops the robot", r["fell_at"] is not None, f"fell at t={r['fell_at']}")
+    r = run([(0, LqrI(K_v2))], 3, kicks=GHOST_KICKS)
+    ok &= check("v2 passes ghost lap", r["fell_at"] is None and r["max_th_deg"] < 12, f"max tilt {r['max_th_deg']:.2f} deg")
 
-# pitstop: v1 -> v2 at a tick boundary, no gap
-r = run([(0, Lqr(K_v1)), (2.0, LqrI(K_v2))], 6, kicks=((4, 0.8),))
-ok &= check("pitstop hand-off v1->v2 is seamless", r["fell_at"] is None, f"max tilt {r['max_th_deg']:.2f} deg")
+    r1 = run([(0, Lqr(K_v1))], 20, wind=1.0)
+    r2 = run([(0, LqrI(K_v2))], 20, wind=1.0)
+    ok &= check("wind: v1 drifts off centre, v2 holds centre",
+                abs(r1["final"][0]) > 0.3 and abs(r2["final"][0]) < 0.05,
+                f"v1 x={r1['final'][0]:.3f} m, v2 x={r2['final'][0]:.3f} m")
 
-# v1 let the cart drift far from centre; v2 takes over / runs a ghost lap from there
-for x0 in (0.8, -1.5):
-    r = run([(0, LqrI(K_v2))], 6, s0=[x0, 0.0, 0.0, 0.0], kicks=GHOST_KICKS)
-    ok &= check(f"v2 from x={x0:+.1f} m: ghost lap stays < 12 deg", r["fell_at"] is None and r["max_th_deg"] < 12,
-                f"max tilt {r['max_th_deg']:.2f} deg, final x {r['final'][0]:+.3f} m")
-    r = run([(0, LqrI(K_v2))], 8, s0=[x0, 0.0, 0.0, 0.0])
-    ok &= check(f"v2 takeover from x={x0:+.1f} m stays inside 6 deg envelope", r["max_th_deg"] < 6,
-                f"max tilt {r['max_th_deg']:.2f} deg, final x {r['final'][0]:+.3f} m")
+    r = run([(0, SignFlip(K_v2[:4]))], 3, kicks=GHOST_KICKS)
+    ok &= check("sign-flip candidate fails ghost lap", r["fell_at"] is not None, f"fell at t={r['fell_at']}")
 
-# time bomb after promotion, envelope rollback to v2 standby at 6 deg
-v2 = LqrI(K_v2)
-r = run([(0, v2), (1.0, TimeBomb(K_v2, 5.0))], 9, envelope_rollback=(1.0, v2, 6.0))
-ok &= check("time-bomb caught by envelope, rollback recovers", r["fell_at"] is None and r["rolled_at"] is not None,
-            f"rollback at t={r['rolled_at']}, max tilt {r['max_th_deg']:.2f} deg")
+    # naive restart: v1 in control, killed at t=2, v2 needs 1.5 s init -> uncontrolled gap
+    r = run([(0, Lqr(K_v1)), (2.0, None), (3.5, LqrI(K_v2))], 6)
+    ok &= check("naive restart (1.5 s gap) drops the robot", r["fell_at"] is not None, f"fell at t={r['fell_at']}")
 
-print("\nALL CHECKS PASSED" if ok else "\nSOME CHECKS FAILED")
-sys.exit(0 if ok else 1)
+    # pitstop: v1 -> v2 at a tick boundary, no gap
+    r = run([(0, Lqr(K_v1)), (2.0, LqrI(K_v2))], 6, kicks=((4, 0.8),))
+    ok &= check("pitstop hand-off v1->v2 is seamless", r["fell_at"] is None, f"max tilt {r['max_th_deg']:.2f} deg")
+
+    # v1 let the cart drift far from centre; v2 takes over / runs a ghost lap from there
+    for x0 in (0.8, -1.5):
+        r = run([(0, LqrI(K_v2))], 6, s0=[x0, 0.0, 0.0, 0.0], kicks=GHOST_KICKS)
+        ok &= check(f"v2 from x={x0:+.1f} m: ghost lap stays < 12 deg", r["fell_at"] is None and r["max_th_deg"] < 12,
+                    f"max tilt {r['max_th_deg']:.2f} deg, final x {r['final'][0]:+.3f} m")
+        r = run([(0, LqrI(K_v2))], 8, s0=[x0, 0.0, 0.0, 0.0])
+        ok &= check(f"v2 takeover from x={x0:+.1f} m stays inside 6 deg envelope", r["max_th_deg"] < 6,
+                    f"max tilt {r['max_th_deg']:.2f} deg, final x {r['final'][0]:+.3f} m")
+
+    # time bomb after promotion, envelope rollback to v2 standby at 6 deg
+    v2 = LqrI(K_v2)
+    r = run([(0, v2), (1.0, TimeBomb(K_v2, 5.0))], 9, envelope_rollback=(1.0, v2, 6.0))
+    ok &= check("time-bomb caught by envelope, rollback recovers", r["fell_at"] is None and r["rolled_at"] is not None,
+                f"rollback at t={r['rolled_at']}, max tilt {r['max_th_deg']:.2f} deg")
+
+    print("\nALL CHECKS PASSED" if ok else "\nSOME CHECKS FAILED")
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

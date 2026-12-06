@@ -1088,6 +1088,22 @@ static int io_write(resmgr_context_t *ctp, io_write_t *msg, RESMGR_OCB_T *ocb)
         } else {
             rc = ESRCH;
         }
+    } else if (strncmp(buf, "note ", 5) == 0) {
+        /* "note <info|good|warn|bad> <text>": host tools (the AI pit crew) write to the log */
+        char lvl[8] = "";
+        int off = 0;
+        if (sscanf(buf + 5, "%7s %n", lvl, &off) < 1 || off == 0) {
+            return EINVAL;
+        }
+        const char *text = buf + 5 + off;
+        for (const char *p = text; *p; p++) {
+            if ((unsigned char)*p < 0x20 || (unsigned char)*p > 0x7e) {
+                return EINVAL;
+            }
+        }
+        int level = strcmp(lvl, "good") == 0 ? EV_GOOD : strcmp(lvl, "warn") == 0 ? EV_WARN
+                  : strcmp(lvl, "bad") == 0 ? EV_BAD : EV_INFO;
+        ev(level, "AI pit crew: %.90s", text);
     } else if (sscanf(buf, "safety %31s", who) == 1) {
         pthread_mutex_lock(&g.lock);
         g.safety_on = strcmp(who, "on") == 0;

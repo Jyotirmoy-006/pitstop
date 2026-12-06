@@ -4,7 +4,8 @@
 # SPDX-License-Identifier: MIT
 D=/data/pitstop
 
-for p in hog telemd pitstopd plantd balance_v1 balance_v2 v3_crash v3_slow v3_signflip v3_timebomb; do
+for p in hog telemd pitstopd plantd balance_v1 balance_v2 v3_crash v3_slow v3_signflip v3_timebomb \
+         $(cd "$D/bin" && ls ai_* 2>/dev/null); do
     slay -9 -f -Q "$p" >/dev/null 2>&1
 done
 sleep 1

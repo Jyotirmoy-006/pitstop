@@ -38,12 +38,50 @@ typedef struct {
     int sse;
     uint64_t ev_seen;
     size_t rlen;
-    char rbuf[4096];
+    char rbuf[12288];
 } client_t;
 
 static client_t cli[MAXCLI];
 static const pit_telem_t *T;
 static char wwwdir[256] = "/data/pitstop/www";
+
+/*
+ * AI pit crew mailbox. The language model and the QNX compiler run on the development host
+ * (build server); QNX stays the hub. The dashboard queues a goal here, the host tool polls for
+ * it, reports progress back, and posts the code it generates so the dashboard can show it.
+ */
+#define AI_Q      4
+#define AI_GOAL   200
+#define AI_CODE   8192
+static struct {
+    char q[AI_Q][AI_GOAL];
+    unsigned qh, qt;
+    char state[16], goal[AI_GOAL], model[40], msg[200], name[24], result[200];
+    int attempt, max;
+    unsigned seq;
+    uint64_t host_seen_ns;
+    char code[AI_CODE];
+    size_t code_len;
+    unsigned code_seq;
+} ai = { .state = "idle" };
+
+/* copy printable ASCII (plus \n and \t when multiline) into dst; -1 if anything else */
+static int copy_clean(char *dst, size_t cap, const char *src, size_t len, int multiline)
+{
+    if (len >= cap) {
+        return -1;
+    }
+    for (size_t i = 0; i < len; i++) {
+        unsigned char ch = (unsigned char)src[i];
+        int ok = (ch >= 0x20 && ch <= 0x7e) || (multiline && (ch == '\n' || ch == '\t' || ch == '\r'));
+        if (!ok) {
+            return -1;
+        }
+        dst[i] = (char)ch;
+    }
+    dst[len] = '\0';
+    return 0;
+}
 
 static void cli_close(client_t *c)
 {
@@ -156,6 +194,100 @@ static void do_status(int fd)
     reply(fd, "200 OK", "text/plain", buf, (size_t)n);
 }
 
+/* ---------------------------------------------------------------- AI pit crew mailbox */
+static size_t json_str(char *o, size_t cap, const char *s, size_t maxlen);
+static void ai_goal(int fd, const char *body, size_t len)
+{
+    char g[AI_GOAL];
+    if (len == 0 || copy_clean(g, sizeof(g), body, len, 0) != 0) {
+        reply(fd, "400 Bad Request", "text/plain", "goal: 1-199 printable characters\n", 33);
+        return;
+    }
+    if (ai.qh - ai.qt >= AI_Q) {
+        reply(fd, "409 Conflict", "text/plain", "pit crew queue full\n", 20);
+        return;
+    }
+    memcpy(ai.q[ai.qh % AI_Q], g, sizeof(g));
+    ai.qh++;
+    reply(fd, "200 OK", "text/plain", "queued\n", 7);
+}
+
+static void ai_next(int fd)
+{
+    ai.host_seen_ns = rt_now_ns();
+    if (ai.qh == ai.qt) {
+        reply(fd, "204 No Content", "text/plain", "", 0);
+        return;
+    }
+    char *g = ai.q[ai.qt % AI_Q];
+    ai.qt++;
+    reply(fd, "200 OK", "text/plain", g, strlen(g));
+}
+
+/* body: key=value lines; unknown keys ignored */
+static void ai_status(int fd, const char *body, size_t len)
+{
+    char buf[1024];
+    if (copy_clean(buf, sizeof(buf), body, len, 1) != 0) {
+        reply(fd, "400 Bad Request", "text/plain", "bad status\n", 11);
+        return;
+    }
+    ai.host_seen_ns = rt_now_ns();
+    for (char *line = strtok(buf, "\r\n"); line; line = strtok(NULL, "\r\n")) {
+        char *eq = strchr(line, '=');
+        if (eq == NULL) {
+            continue;
+        }
+        *eq = '\0';
+        const char *k = line, *v = eq + 1;
+        if (strcmp(k, "state") == 0) snprintf(ai.state, sizeof(ai.state), "%s", v);
+        else if (strcmp(k, "goal") == 0) snprintf(ai.goal, sizeof(ai.goal), "%s", v);
+        else if (strcmp(k, "model") == 0) snprintf(ai.model, sizeof(ai.model), "%s", v);
+        else if (strcmp(k, "msg") == 0) snprintf(ai.msg, sizeof(ai.msg), "%s", v);
+        else if (strcmp(k, "name") == 0) snprintf(ai.name, sizeof(ai.name), "%s", v);
+        else if (strcmp(k, "result") == 0) snprintf(ai.result, sizeof(ai.result), "%s", v);
+        else if (strcmp(k, "attempt") == 0) ai.attempt = atoi(v);
+        else if (strcmp(k, "max") == 0) ai.max = atoi(v);
+    }
+    ai.seq++;
+    reply(fd, "200 OK", "text/plain", "ok\n", 3);
+}
+
+static void ai_code_post(int fd, const char *body, size_t len)
+{
+    if (copy_clean(ai.code, sizeof(ai.code), body, len, 1) != 0) {
+        ai.code[0] = '\0';
+        ai.code_len = 0;
+        reply(fd, "400 Bad Request", "text/plain", "code: printable text up to 8 KB\n", 32);
+        return;
+    }
+    ai.code_len = len;
+    ai.code_seq++;
+    reply(fd, "200 OK", "text/plain", "ok\n", 3);
+}
+
+static size_t json_ai(char *o, size_t cap)
+{
+    uint64_t now = rt_now_ns();
+    long host_age = ai.host_seen_ns ? (long)((now - ai.host_seen_ns) / 1000000ULL) : -1;
+    size_t n = (size_t)snprintf(o, cap, ",\"ai\":{\"st\":");
+    n += json_str(o + n, cap - n, ai.state, sizeof(ai.state));
+    n += (size_t)snprintf(o + n, cap - n, ",\"goal\":");
+    n += json_str(o + n, cap - n, ai.goal, sizeof(ai.goal));
+    n += (size_t)snprintf(o + n, cap - n, ",\"model\":");
+    n += json_str(o + n, cap - n, ai.model, sizeof(ai.model));
+    n += (size_t)snprintf(o + n, cap - n, ",\"msg\":");
+    n += json_str(o + n, cap - n, ai.msg, sizeof(ai.msg));
+    n += (size_t)snprintf(o + n, cap - n, ",\"name\":");
+    n += json_str(o + n, cap - n, ai.name, sizeof(ai.name));
+    n += (size_t)snprintf(o + n, cap - n, ",\"res\":");
+    n += json_str(o + n, cap - n, ai.result, sizeof(ai.result));
+    n += (size_t)snprintf(o + n, cap - n,
+                          ",\"at\":%d,\"mx\":%d,\"seq\":%u,\"cseq\":%u,\"host\":%ld,\"q\":%u}",
+                          ai.attempt, ai.max, ai.seq, ai.code_seq, host_age, ai.qh - ai.qt);
+    return n;
+}
+
 /* case-insensitive header lookup inside [buf, end); returns pointer to the value */
 static const char *find_header(const char *buf, const char *end, const char *name)
 {
@@ -203,12 +335,17 @@ static int handle_request(client_t *c)
             return 1;
         } else if (strcmp(path, "/api/status") == 0) {
             do_status(c->fd);
+        } else if (strcmp(path, "/api/ai/next") == 0) {
+            ai_next(c->fd);
+        } else if (strcmp(path, "/api/ai/code") == 0) {
+            reply(c->fd, "200 OK", "text/plain; charset=utf-8", ai.code, ai.code_len);
         } else {
             reply(c->fd, "404 Not Found", "text/plain", "not found\n", 10);
         }
         return 0;
     }
-    if (strcmp(method, "POST") == 0 && strcmp(path, "/api/cmd") == 0) {
+    if (strcmp(method, "POST") == 0 &&
+        (strcmp(path, "/api/cmd") == 0 || strncmp(path, "/api/ai/", 8) == 0)) {
         size_t clen = 0;
         const char *cl = find_header(c->rbuf, end, "content-length:");
         if (cl) {
@@ -221,7 +358,18 @@ static int handle_request(client_t *c)
         if (c->rlen < hlen + clen) {
             return 2;
         }
-        do_cmd(c->fd, c->rbuf + hlen, clen);
+        const char *body = c->rbuf + hlen;
+        if (strcmp(path, "/api/cmd") == 0) {
+            do_cmd(c->fd, body, clen);
+        } else if (strcmp(path, "/api/ai/goal") == 0) {
+            ai_goal(c->fd, body, clen);
+        } else if (strcmp(path, "/api/ai/status") == 0) {
+            ai_status(c->fd, body, clen);
+        } else if (strcmp(path, "/api/ai/code") == 0) {
+            ai_code_post(c->fd, body, clen);
+        } else {
+            reply(c->fd, "404 Not Found", "text/plain", "not found\n", 10);
+        }
         return 0;
     }
     reply(c->fd, "405 Method Not Allowed", "text/plain", "no\n", 3);
@@ -323,9 +471,11 @@ static size_t build_frame(char *o, size_t cap, uint64_t *ev_seen)
     n += json_ctl(o + n, cap - n, (int)S.has_cand, &S.cand);
     n += (size_t)snprintf(o + n, cap - n,
         ",\"ghost\":{\"on\":%u,\"t\":%.3f,\"x\":%.4f,\"th\":%.5f,\"f\":%.3f,\"max\":%.2f},"
-        "\"prom\":%u,\"rej\":%u,\"load\":%u,\"gap\":%.0f,\"ev\":[",
+        "\"prom\":%u,\"rej\":%u,\"load\":%u,\"gap\":%.0f",
         S.ghost_on, S.ghost_t, S.ghost.x, S.ghost.th, S.ghost_force, S.ghost_max_tilt_deg,
         S.promotions, S.rejects, S.load_on, S.naive_gap_ms);
+    n += json_ai(o + n, cap - n);
+    n += (size_t)snprintf(o + n, cap - n, ",\"ev\":[");
 
     uint64_t head = T->ev_head;
     uint64_t from = *ev_seen;
@@ -396,7 +546,7 @@ int main(int argc, char **argv)
     printf("telemd: dashboard on port %d (prio %d)\n", port, TELEMD_PRIO);
     fflush(stdout);
 
-    static char frame[8192];
+    static char frame[16384];
     uint64_t next_ns = rt_now_ns();
     for (;;) {
         fd_set rf;

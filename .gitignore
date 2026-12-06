@@ -3,3 +3,4 @@ __pycache__/
 *.pyc
 *.o
 .vscode/
+qnx/ai_build/

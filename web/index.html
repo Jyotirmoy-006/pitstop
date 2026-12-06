@@ -58,6 +58,30 @@
   button.bad { border-color: rgba(255,77,94,.5); }
   button.warn { border-color: rgba(255,176,32,.5); }
   button.on { background: #3a1820; border-color: var(--red); }
+  #crew { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: 14px; }
+  #crew .row { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 8px; }
+  #crew input { flex: 1; min-width: 200px; background: #0e131c; color: var(--text); border: 1px solid #2b3548;
+                border-radius: 7px; padding: 7px 10px; font: inherit; }
+  #crew input:focus { outline: none; border-color: var(--violet); }
+  .chip { display: inline-block; font: 600 11px ui-monospace, Consolas, monospace; text-transform: uppercase;
+          letter-spacing: 1px; padding: 3px 8px; border-radius: 999px; background: #1a2130; color: var(--dim); }
+  .chip.thinking { background: rgba(167,139,250,.18); color: var(--violet); }
+  .chip.compiling, .chip.deploying, .chip.retrying, .chip.starting { background: rgba(255,176,32,.15); color: var(--amber); }
+  .chip.measuring { background: rgba(52,211,255,.15); color: var(--cyan); }
+  .chip.done { background: rgba(61,220,132,.15); color: var(--green); }
+  .chip.failed, .chip.offline { background: rgba(255,77,94,.15); color: var(--red); }
+  #ai-meta { font: 12px ui-monospace, Consolas, monospace; color: var(--dim); margin-top: 6px; }
+  #ai-msg { margin-top: 6px; min-height: 2.6em; }
+  #ai-res { margin-top: 6px; color: var(--green); font-weight: 600; min-height: 1.4em; }
+  #ai-steps { display: flex; gap: 4px; margin-top: 8px; }
+  #ai-steps div { flex: 1; text-align: center; font-size: 10.5px; padding: 5px 2px; border-radius: 6px;
+                  background: #0e131c; color: var(--dim); border: 1px solid var(--line); }
+  #ai-steps div.now { color: var(--amber); border-color: var(--amber); }
+  #ai-steps div.done { color: var(--green); border-color: rgba(61,220,132,.4); }
+  #ai-code { margin: 0; height: 230px; overflow: auto; background: #0a0d13; border: 1px solid var(--line);
+             border-radius: 8px; padding: 10px; font: 12.5px/1.45 ui-monospace, Consolas, monospace; color: #cfd6e4;
+             white-space: pre; }
+  .codehdr { font-size: 11px; color: var(--dim); margin-bottom: 6px; }
   #log { grid-column: 1 / -1; height: 190px; overflow-y: auto; font: 12.5px ui-monospace, Consolas, monospace; }
   #log div { padding: 2px 0; border-bottom: 1px dashed #1a2130; }
   #log .t { color: var(--dim); display: inline-block; width: 80px; }
@@ -134,6 +158,34 @@
     </div>
   </section>
 
+  <section class="panel" id="crew">
+    <div>
+      <h2>AI pit crew · a local model writes the next controller, QNX decides if it may drive</h2>
+      <div class="row">
+        <button class="ai-preset" data-goal="preset:centre">hold the centre in wind</button>
+        <button class="ai-preset" data-goal="preset:gentle">be gentler on the motor</button>
+        <button class="ai-preset" data-goal="preset:kicks">recover faster from kicks</button>
+      </div>
+      <div class="row">
+        <input id="ai-goal" maxlength="190" placeholder="or describe a goal in plain words…">
+        <button id="ai-send" class="good">send to pit crew</button>
+      </div>
+      <div><span class="chip" id="ai-chip">offline</span> <span id="ai-att"></span></div>
+      <div id="ai-steps">
+        <div data-s="thinking">model writes</div><div data-s="sandbox">sandbox</div>
+        <div data-s="compiling">qcc</div><div data-s="deploying">ghost lap · swap</div>
+        <div data-s="measuring">measure goal</div>
+      </div>
+      <div id="ai-msg"></div>
+      <div id="ai-res"></div>
+      <div id="ai-meta"></div>
+    </div>
+    <div>
+      <div class="codehdr" id="ai-codehdr">model output (only the body of ai_compute() comes from the model)</div>
+      <pre id="ai-code">// waiting for a goal</pre>
+    </div>
+  </section>
+
   <section class="panel" id="log"></section>
 </main>
 
@@ -155,6 +207,53 @@ document.querySelectorAll("button[data-cmd]").forEach((b) => b.onclick = () => s
 $("#btn-load").onclick = () => send(S && S.load ? "load off" : "load on");
 $("#btn-wind").onclick = () => { windOn = !windOn; send(windOn ? "wind 1.0" : "wind 0"); };
 
+/* ---------------- AI pit crew ---------------- */
+function sendGoal(g) {
+  g = (g || "").trim();
+  if (!g) return;
+  fetch("/api/ai/goal", { method: "POST", body: g }).then(async (r) => {
+    if (!r.ok) addLog({ t: S ? S.t : 0, l: 2, m: `pit crew: ${(await r.text()).trim()}` });
+  });
+}
+document.querySelectorAll(".ai-preset").forEach((b) => b.onclick = () => sendGoal(b.dataset.goal));
+$("#ai-send").onclick = () => { sendGoal($("#ai-goal").value); $("#ai-goal").value = ""; };
+$("#ai-goal").addEventListener("keydown", (e) => { if (e.key === "Enter") $("#ai-send").click(); });
+
+let aiCodeSeq = -1, aiState = "", aiSince = performance.now();
+const AI_ORDER = ["thinking", "sandbox", "compiling", "deploying", "measuring"];
+function updateCrew(a) {
+  if (!a) return;
+  const offline = a.host < 0 || a.host > 6000;
+  const st = offline ? "offline" : (a.st || "idle");
+  if (st !== aiState) { aiState = st; aiSince = performance.now(); }
+  const chip = $("#ai-chip");
+  chip.className = "chip " + st;
+  chip.textContent = st;
+  $("#ai-att").textContent = a.at > 0 ? `attempt ${a.at} of ${a.mx} · ${a.name}` : "";
+  $("#ai-msg").textContent = offline
+    ? "Pit crew is not connected. On the host run: python3 host/pitcrew/pitcrew.py serve"
+    : (a.msg || "");
+  $("#ai-res").textContent = a.res || "";
+  const busy = ["thinking", "compiling", "deploying", "measuring"].includes(st);
+  $("#ai-meta").textContent = [a.model && `model ${a.model} (local, Ollama)`,
+    a.goal && `goal: ${a.goal}`, busy && `${((performance.now() - aiSince) / 1000).toFixed(0)} s in this step`,
+    a.q > 0 && `${a.q} goal(s) queued`].filter(Boolean).join("  ·  ");
+  const cur = AI_ORDER.indexOf(st);
+  document.querySelectorAll("#ai-steps div").forEach((d) => {
+    const i = AI_ORDER.indexOf(d.dataset.s);
+    d.classList.toggle("now", i === cur);
+    d.classList.toggle("done", st === "done" || (cur >= 0 && i < cur));
+  });
+  if (a.cseq !== aiCodeSeq) {
+    aiCodeSeq = a.cseq;
+    fetch("/api/ai/code").then((r) => r.text()).then((t) => {
+      const pre = $("#ai-code");
+      pre.textContent = t || "// waiting for the model…";
+      pre.scrollTop = pre.scrollHeight;
+    });
+  }
+}
+
 function addLog(e) {
   const d = document.createElement("div");
   d.innerHTML = `<span class="t">${e.t.toFixed(3)}s</span><span class="l${e.l}"></span>`;
@@ -175,6 +274,7 @@ function connect() {
     push(hist.lat, S.lat);
     for (const e of S.ev) if (!seenEv.has(e.s)) { seenEv.add(e.s); addLog(e); }
     updatePanels();
+    updateCrew(S.ai);
   };
   es.onerror = () => { es.close(); setTimeout(connect, 1000); };
 }
