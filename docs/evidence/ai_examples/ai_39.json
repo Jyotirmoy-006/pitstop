@@ -1,0 +1,20 @@
+{
+ "n": 39,
+ "goal": "Recover faster from kicks: bring the pole back upright more quickly after a push.",
+ "model": "qwen2.5-coder:7b",
+ "attempt": 1,
+ "base": "ai v37",
+ "feedback_in": "",
+ "llm_seconds": 89.3,
+ "answer": "```c\nfloat force = 1.9900f * s->x + 3.5250f * s->xd + 66.8494f * s->th + 16.8764f * s->thd;\nmem[0] = clampf(mem[0] + s->x * dt, -5.0f, 5.0f);\nforce += 0.2f * mem[0];\nforce = clampf(force * 0.7f, -F_MAX, F_MAX);\nmem[1] += 0.4f * s->thd * dt;\nforce += 3.0f * mem[1];\nreturn force;\n```\nWHY: Doubling the angle and rate gains (s->th and s->thd) increases the robot's responsiveness to disturbances, helping it recover faster from kicks.",
+ "why": "Doubling the angle and rate gains (s->th and s->thd) increases the robot's responsiveness to disturbances, helping it recover faster from kicks.",
+ "body": "    float force = 1.9900f * s->x + 3.5250f * s->xd + 66.8494f * s->th + 16.8764f * s->thd;\n    mem[0] = clampf(mem[0] + s->x * dt, -5.0f, 5.0f);\n    force += 0.2f * mem[0];\n    force = clampf(force * 0.7f, -F_MAX, F_MAX);\n    mem[1] += 0.4f * s->thd * dt;\n    force += 3.0f * mem[1];\n    return force;",
+ "metrics": {
+  "peak_force": 8.0105,
+  "recovery_s": 1.5175496339797974,
+  "max_tilt_deg": 2.4688751602,
+  "fallen": false
+ },
+ "outcome": "promoted",
+ "reason": "back within 2 deg 1.52 s after a standard kick (goal <= 2.11 s; before this version 2.64 s)"
+}

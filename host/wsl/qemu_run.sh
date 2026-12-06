@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Boot the mkqnximage x86_64 image detached, with user-mode networking (no root, no bridge).
 #   host forwards:  127.0.0.1:2222 -> guest ssh (22)     127.0.0.1:8080 -> guest dashboard (8080)
+# Loopback only on purpose: the dashboard API has no login and can queue AI goals that end in
+# code running on the target. WSL still forwards localhost to Windows.
 # Usage: qemu_run.sh start|stop|status|log
 # SPDX-License-Identifier: MIT
 set -euo pipefail
@@ -22,7 +24,7 @@ start)
         "${accel[@]}" -smp "$CPUS" -m "$RAM" \
         -kernel output/ifs.bin \
         -drive file=output/disk-qemu.vmdk,if=ide,id=drv0 \
-        -netdev user,id=net0,hostfwd=tcp:0.0.0.0:2222-:22,hostfwd=tcp:0.0.0.0:8080-:8080 \
+        -netdev user,id=net0,hostfwd=tcp:127.0.0.1:2222-:22,hostfwd=tcp:127.0.0.1:8080-:8080 \
         -device virtio-net-pci,netdev=net0,mac=52:54:00:12:34:56 \
         -object rng-random,filename=/dev/urandom,id=rng0 -device virtio-rng-pci,rng=rng0 \
         -display none -monitor none -serial file:output/console.log \

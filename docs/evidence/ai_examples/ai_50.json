@@ -1,0 +1,20 @@
+{
+ "n": 50,
+ "goal": "Keep the cart at the centre of the track even when a steady side wind pushes it.",
+ "model": "qwen2.5-coder:3b",
+ "attempt": 1,
+ "base": "balance v1.0",
+ "feedback_in": "",
+ "llm_seconds": 19.8,
+ "answer": "```c\nfloat ai_compute(const cp_state_t *s, float dt, float *mem) {\n    float force = 0.9950f * s->x + 2.3625f * s->xd + 33.4247f * s->th + 8.4382f * s->thd;\n    mem[0] = clampf(mem[0] + s->x * dt, -5.0f, 5.0f);\n    force += 0.2f * mem[0];\n    force = clampf(force, -F_MAX, F_MAX);\n    return force;\n}\n```\n\nWHY: The new controller adds integral action to the existing controller by integrating the cart's position error and scaling it with a gain (Ki). This helps to hold the cart at the centre even when a steady side wind pushes it.",
+ "why": "The new controller adds integral action to the existing controller by integrating the cart's position error and scaling it with a gain (Ki). This helps to hold the cart at the cent",
+ "body": "    float force = 0.9950f * s->x + 2.3625f * s->xd + 33.4247f * s->th + 8.4382f * s->thd;\n    mem[0] = clampf(mem[0] + s->x * dt, -5.0f, 5.0f);\n    force += 0.2f * mem[0];\n    force = clampf(force, -F_MAX, F_MAX);\n    return force;",
+ "metrics": {
+  "mean_abs_x": 0.028008358208955222,
+  "peak_force": 1.391,
+  "max_tilt_deg": 0.6755172462,
+  "fallen": false
+ },
+ "outcome": "promoted",
+ "reason": "mean |x| 0.028 m with 1 N side wind (goal < 0.3 m; before this version 0.983 m)"
+}

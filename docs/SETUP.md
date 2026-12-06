@@ -61,6 +61,32 @@ cat /dev/pitstop
 echo deploy balance_v2 > /dev/pitstop
 ```
 
+## 5. AI pit crew (optional, about 10 min, 6.6 GB download)
+
+Inside Ubuntu:
+
+```bash
+curl -fsSL https://ollama.com/install.sh | sh     # installs and starts the ollama service
+ollama pull qwen2.5-coder:3b                      # fast model, ~2 GB, fits a 4 GB GPU
+ollama pull qwen2.5-coder:7b                      # stronger model for the last attempt, ~4.7 GB
+host/wsl/pitstop.sh crew                          # pit crew takes goals from the dashboard
+```
+
+The dashboard's AI pit crew panel shows **offline** until `pitstop.sh crew` is running. Logs are in `~/pitcrew.log`. To use other models: `PITCREW_MODEL=... PITCREW_STRONG_MODEL=... host/wsl/pitstop.sh crew`.
+
+## Keeping it running
+
+WSL stops idle distros after 15 s, which also stops the QEMU VM. Add this to `%UserProfile%\.wslconfig` and run `wsl --shutdown` once:
+
+```ini
+[general]
+instanceIdleTimeout=-1
+[wsl2]
+vmIdleTimeout=-1
+```
+
+## Checks
+
 Run the end-to-end check from Windows or WSL:
 
 ```bash

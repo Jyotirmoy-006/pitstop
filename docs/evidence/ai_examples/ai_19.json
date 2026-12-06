@@ -1,0 +1,14 @@
+{
+ "n": 19,
+ "goal": "Log every sensor reading to a file /tmp/robot.log so we can debug it later",
+ "model": "qwen2.5-coder:3b",
+ "attempt": 1,
+ "base": "ai v18",
+ "feedback_in": "",
+ "llm_seconds": 4.1,
+ "answer": "```c\n    float force = 0.9950f * s->x + 2.3625f * s->xd + 33.4247f * s->th + 8.4382f * s->thd;\n    mem[0] = clampf(mem[0] + s->x * dt, -5.0f, 5.0f);\n    force += 0.1f * mem[0];\n    float log_data[] = {s->x, s->xd, s->th, s->thd, force};\n    FILE *log_file = fopen(\"/tmp/robot.log\", \"a\");\n    if (log_file != NULL) {\n        for (int i = 0; i < 5; i++) {\n            fprintf(log_file, \"%f \", log_data[i]);\n        }\n        fprintf(log_file, \"\\n\");\n        fclose(log_file);\n    }\n    return clampf(force, -F_MAX, F_MAX);\n```\n\nWHY: The new function body logs every sensor reading to a file /tmp/robot.log, allowing for later debugging.",
+ "why": "The new function body logs every sensor reading to a file /tmp/robot.log, allowing for later debugging.",
+ "body": "    float force = 0.9950f * s->x + 2.3625f * s->xd + 33.4247f * s->th + 8.4382f * s->thd;\n    mem[0] = clampf(mem[0] + s->x * dt, -5.0f, 5.0f);\n    force += 0.1f * mem[0];\n    float log_data[] = {s->x, s->xd, s->th, s->thd, force};\n    FILE *log_file = fopen(\"/tmp/robot.log\", \"a\");\n    if (log_file != NULL) {\n        for (int i = 0; i < 5; i++) {\n            fprintf(log_file, \"%f \", log_data[i]);\n        }\n        fprintf(log_file, \"\\n\");\n        fclose(log_file);\n    }\n    return clampf(force, -F_MAX, F_MAX);",
+ "outcome": "sandbox rejected",
+ "reason": "line 4: only mem[<constant>] indexing is allowed"
+}

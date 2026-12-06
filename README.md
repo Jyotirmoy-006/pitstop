@@ -1,18 +1,35 @@
 # PitStop
 
-**Change the controller of a running robot without missing a 1 ms deadline.** Built on QNX OS 8.0.
+**Change the controller of a running robot without missing a 1 ms deadline, even when an AI wrote the new one.** Built on QNX OS 8.0.
 
-A balancing robot runs a 1 kHz control loop on QNX. You deploy a new controller version while the robot is balancing. PitStop then:
+![PitStop dashboard during an AI pit crew run](docs/img/dashboard_ai.png)
 
-1. **Starts it next to the old one.** The old version stays in control during start-up, even when start-up takes 1.5 s.
-2. **Runs a ghost lap.** The new version drives a *digital twin* of the robot, forked from the real robot's current state, through a scripted test with two kicks. You can watch the ghost on the dashboard.
-3. **Syncs.** Internal state is handed over from the old version, and the new one runs on live sensor data for 200 ms.
-4. **Promotes it at a tick boundary.** No tick goes without control.
-5. **Watches for 5 s.** If the robot leaves its ±6° envelope, PitStop **rolls back** within the same tick. The previous version is kept warm as a standby.
+Robots, infusion pumps, factory lines and cars can't be switched off to install a software update. The usual "stop the old program, start the new one" leaves the motor without a controller. In this demo that gap is 1.5 s, and the robot falls. A buggy update is usually only discovered once it is already in control.
 
-Broken releases are caught before they touch the robot: a crash, a missed deadline, or a sign error. A release that only fails after it has taken control is rolled back. `kill -9` on the active controller hands over to the standby in the same tick. The usual "stop old, start new" upgrade is included as a baseline, and it drops the robot.
+PitStop is a real-time upgrade system for a 1 kHz control loop on QNX. A balancing robot (cart and inverted pole, simulated) keeps running while you deploy a new controller. PitStop then:
 
-> **Status (5 Dec 2026): builds with `qcc` and runs on QNX OS 8.0 (QEMU x86_64, KVM).** All 8 scenarios pass on the target, with 0 ticks without control. Under a CPU storm on every core, the loop's timing percentiles don't move (p50 25 µs, p99 235 µs jitter; controller round trip p99 28 µs). Details, raw logs and caveats are in [`docs/RESULTS.md`](docs/RESULTS.md).
+1. **Starts it next to the old one.** The old version stays in control during start-up.
+2. **Runs a ghost lap.** The new version drives a *digital twin* of the robot, forked from the real robot's current state, through a scripted test with two kicks. The dashboard shows the ghost next to the real robot.
+3. **Syncs.** The old version hands over its internal state, and the new one runs on live sensor data for 200 ms.
+4. **Swaps at a tick boundary.** No tick goes without control.
+5. **Watches for 5 s.** If the robot leaves its ±6° envelope, PitStop rolls back within the same tick to the previous version, which it kept running as a warm standby.
+
+## The AI pit crew
+
+You type a goal in plain words, for example "keep the cart at the centre even when a side wind pushes it". A **local language model** (Qwen2.5-Coder through Ollama, on the laptop's GPU, nothing leaves the machine) writes a new controller for the live robot. PitStop decides whether it may drive:
+
+```
+goal ─► model writes C ─► sandbox ─► qcc for QNX ─► ghost lap ─► swap ─► 5 s watch ─► goal measured on the live robot
+                ▲                                                                                  │
+                └─────────────── the reason for any failure is fed back (up to 3 attempts) ───────┘
+```
+
+- **Sandbox (host).** The model writes only the body of one function. It must be straight-line C: no loops (so execution time is bounded), no pointers, no I/O, no calls except a short list of math functions. See [`host/pitcrew/sandbox.py`](host/pitcrew/sandbox.py).
+- **QNX.** The code runs as its own process, with a 300 µs budget per call, through the full ghost-lap pipeline. It can't touch the robot until it passes.
+- **Measured goals.** "Hold the centre", "gentler on the motor" and "recover faster from kicks" are measured on the live robot before and after, with the same test each time. The model's own explanation is shown but never trusted.
+- **Model ladder.** Attempts 1–2 use the fast 3B model (about 3 s per answer). The last attempt escalates to the 7B model (about 80 s).
+
+**Measured on QNX** ([`docs/RESULTS.md`](docs/RESULTS.md), [`docs/evidence/ai_eval.txt`](docs/evidence/ai_eval.txt)): from a fresh robot, the pit crew met the goal in **6 of 9 runs**. For example, the cart went from **0.98 m to 0.04 m** off centre in a 1 N wind, in about 40 s end to end. Across all 68 AI-written versions, PitStop rejected every unsafe one: the sandbox blocked an attempt to write a log file from the 1 kHz loop, and the ghost lap rejected versions that tipped the twin over. **The robot never fell, and QNX's counter of ticks without control read 0 every time we checked it.** Small local models are unreliable; PitStop makes that harmless.
 
 ## Why QNX
 
@@ -20,45 +37,47 @@ The design relies on QNX behaviour that a typical Linux stack doesn't give you:
 
 | Mechanism | Where it's used |
 |---|---|
-| **Synchronous message passing** (`MsgSend`/`MsgReceive`/`MsgReply`) with **`TimerTimeout`** gives a hard 300 µs budget per controller call | `pitstopd.c: ctl_call()` |
-| **Server priority inheritance.** The same controller binary runs at **priority 60** when the live thread calls it and at **priority 30** when the shadow thread calls it. A candidate on probation cannot delay the live loop | `pitstopd.c: live_thread()`, `shadow_thread()` |
-| Channel created **without `_NTO_CHF_UNBLOCK`**, so a hung or slow controller can never hold the caller past its timeout | `libpitctl/pitctl.c` |
-| **Resource managers.** The robot is `/dev/cartpole` (`devctl` API, plus `cat`/`echo`). The upgrade manager is `/dev/pitstop` (`echo deploy balance_v2 > /dev/pitstop`) | `plantd.c`, `pitstopd.c` |
-| **Kernel-verified identity.** A controller can only register itself, and only if pitstopd spawned it (`ctp->info.pid`) | `pitstopd.c: handle_register()` |
-| **Timer pulses** for the 1 kHz loops, **`ThreadCtl` run masks** to keep the live loop on CPU 0, **`posix_spawn`** with SCHED_FIFO attributes, and **`slog2`** event logging | `common/rtutil.h`, `pitstopd.c` |
+| **Synchronous message passing** (`MsgSend`/`MsgReceive`/`MsgReply`) with **`TimerTimeout`** gives a hard 300 µs budget per controller call | `qnx/pitstopd/pitstopd.c: ctl_call()` |
+| **Server priority inheritance.** The same controller binary runs at **priority 60** when the live thread calls it and at **30** when the shadow thread calls it, as `pidin` shows. A candidate on probation can't delay the live loop | `pitstopd.c: live_thread()`, `shadow_thread()` |
+| Channels created **without `_NTO_CHF_UNBLOCK`**, so a hung or slow controller can never hold the caller past its timeout | `qnx/libpitctl/pitctl.c` |
+| **Resource managers.** The robot is `/dev/cartpole` (`devctl` API, plus `cat`/`echo`). The upgrade manager is `/dev/pitstop` (`echo deploy balance_v2 > /dev/pitstop`) | `qnx/plantd/plantd.c`, `pitstopd.c` |
+| **Process isolation and kernel-verified identity.** Every controller, including AI-written ones, is its own process. It can only register itself, and only if `pitstopd` spawned it (`ctp->info.pid`) | `pitstopd.c: handle_register()` |
+| **Timer pulses** for the 1 kHz loops, **`ThreadCtl` run masks** to keep the live loop on CPU 0, **`posix_spawn`** with SCHED_FIFO attributes, **`slog2`** event logging, **POSIX shared memory** with seqlocks for telemetry | `qnx/common/rtutil.h`, `pitstopd.c`, `qnx/telemd/telemd.c` |
 
-## Repository layout
+## Results on QNX 8.0 (QEMU x86_64, KVM)
 
-```
-qnx/                     everything that runs on QNX 8.0
-  plantd/                simulated robot hardware, resource manager /dev/cartpole, 1 kHz physics
-  pitstopd/              live loop, upgrade pipeline, ghost twin, rollback, resource manager /dev/pitstop
-  telemd/                low-priority HTTP + Server-Sent Events dashboard server
-  libpitctl/             controller SDK: a hot-swappable controller in ~20 lines
-  controllers/           balance_v1, balance_v2, and four bad v3 releases (faulty.c)
-  tools/hog.c            CPU storm generator
-  common/                shared physics model (plant and ghost twin), protocol, telemetry layout
-  scripts/start.sh       start the demo on the target
-  Makefile               qcc build (x86_64 or aarch64le)
-web/index.html           dashboard, served by telemd
-host/sim/                offline controller design + scenario validation (numpy)
-host/wsl/                setup / build / image / boot / deploy helpers for WSL2 Ubuntu
-host/smoke_test.py       8-scenario end-to-end test through the dashboard API
-host/mock/               UI mock for dashboard development only (not QNX, never used as evidence)
-docs/                    scorecard, plan, setup
-```
+| | |
+|---|---|
+| 8 upgrade and fault scenarios ([`host/smoke_test.py`](host/smoke_test.py)) | **8/8 pass**, 0 ticks without control |
+| Naive "stop, start" baseline | 1,507 ms without control, **robot falls** |
+| Controller round trip (`MsgSend` → `MsgReply`), p99 | **16 µs** idle, **28 µs** under a CPU storm on every core |
+| Timer jitter p50 / p99 | 25–30 µs / 235–240 µs, unchanged by the CPU storm |
+| AI pit crew, fresh robot, final configuration | goal met in **6/9** runs, **0 falls**, every unsafe version rejected |
+
+Details, raw logs and caveats (QEMU on a Windows laptop isn't real-time hardware) are in [`docs/RESULTS.md`](docs/RESULTS.md).
 
 ## Build and run
 
 - **QNX version:** QNX SDP 8.0 (QNX Everywhere, non-commercial licence)
-- **Target:** QNX OS 8.0, x86_64, QEMU (KVM) on Ubuntu 24.04 under WSL2 on Windows 11. Raspberry Pi 4/5 builds with `make ARCH=aarch64le`
-- **Toolchain:** `qcc` (GCC) from SDP 8.0, plus `mkqnximage`
+- **Target:** QNX OS 8.0, x86_64, in QEMU 8.2 with KVM, on Ubuntu 24.04 under WSL2 on Windows 11. `make ARCH=aarch64le` builds for Raspberry Pi 4/5 (not yet tested on hardware).
+- **Toolchain:** `qcc` (GCC 12.2) from SDP 8.0, plus `mkqnximage`
+- **AI pit crew (optional):** Ollama with `qwen2.5-coder:3b` and `qwen2.5-coder:7b`, Python 3 standard library only
 
-Full steps are in [`docs/SETUP.md`](docs/SETUP.md). The short version:
+Full steps are in [`docs/SETUP.md`](docs/SETUP.md). The short version, inside WSL Ubuntu:
 
 ```bash
-host/wsl/pitstop.sh all                 # build, image, boot, deploy
-python3 host/smoke_test.py              # 8 scenarios, against http://localhost:8080
+host/wsl/pitstop.sh all        # qcc build, mkqnximage, boot QEMU, deploy, start the AI pit crew
+# open http://localhost:8080 in Windows
+python3 host/smoke_test.py     # 8 scenarios against the QNX target
+host/pitcrew/evaluate.sh 3     # repeatable AI evaluation -> docs/evidence/ai_eval.txt
+```
+
+From a QNX shell (`host/wsl/pitstop.sh ssh`):
+
+```sh
+cat /dev/pitstop                         # status
+echo deploy balance_v2 > /dev/pitstop    # upgrade the running robot
+echo kick 0.8 > /dev/cartpole            # push it
 ```
 
 ## Writing your own hot-swappable controller
@@ -72,13 +91,43 @@ static const pitctl_ops_t ops = { .name = "mine", .version = "0.1", .compute = c
 int main(int argc, char **argv) { return pitctl_main(argc, argv, &ops); }
 ```
 
-Copy the binary to `/data/pitstop/bin/`, then run `echo deploy mine > /dev/pitstop`.
+Build it with `qcc`, copy the binary to `/data/pitstop/bin/`, then run `echo deploy mine > /dev/pitstop`. Optional `export_state`/`import_state` hooks hand internal state (for example an integrator) from one version to the next.
 
-## How PitStop differs from related entries
+## Repository layout
 
-- **Crash-restart projects** restart a component *after* it fails.
+```
+qnx/                     everything that runs on QNX 8.0
+  plantd/                simulated robot hardware: resource manager /dev/cartpole, 1 kHz physics
+  pitstopd/              live loop, upgrade pipeline, ghost twin, rollback: resource manager /dev/pitstop
+  telemd/                low-priority web server: dashboard, live telemetry, AI pit crew mailbox
+  libpitctl/             controller SDK: a hot-swappable controller in ~20 lines
+  controllers/           balance_v1, balance_v2, four bad v3 releases, template for AI-written ones
+  tools/hog.c            CPU storm generator
+  common/                physics model shared by plant and ghost twin, protocol, telemetry layout
+  Makefile               qcc build (x86_64 or aarch64le)
+web/index.html           dashboard, served by telemd
+host/pitcrew/            AI pit crew: prompt, sandbox, qcc, deploy, goal checks, tests, evaluation
+host/sim/                offline controller design and validation (numpy): gains, scenarios, AI notes
+host/wsl/                setup / build / image / boot / deploy / benchmark / evidence scripts
+host/smoke_test.py       8-scenario end-to-end test through the dashboard API
+host/mock/               UI mock for dashboard development only (not QNX, never used as evidence)
+docs/                    results, evidence, setup, idea scorecard, plan
+```
+
+## Security notes
+
+- The dashboard API has **no login**. QEMU forwards its ports on **127.0.0.1 only**, so it is reachable from this laptop but not from the network.
+- The sandbox is a static allow-list for a small subset of C. It is not a proof of correctness: a body can still compute a bad force. That case is what the ghost lap, the 300 µs budget, the 5 s watch and rollback are for.
+- Controllers, including AI-written ones, currently run as root on the target. The next step is a QNX security policy (`secpol`) that lets only `pitstopd` drive `/dev/cartpole` and gives controllers no other rights.
+
+## How PitStop differs from related work
+
+- **Crash-restart supervisors** restart a component *after* it fails.
 - **Shadow testing** runs an update without ever giving it control.
-- **PitStop** does a *planned* upgrade of a controller while it is in control: a ghost lap on a twin, state hand-off, a swap between two ticks, and rollback.
+- **"AI proposes, a supervisor filters" robots** check each command an AI sends.
+- **PitStop** upgrades the controller *itself* while it is in control: a ghost lap on a twin, a state hand-off, a swap between two ticks, and rollback. That is what makes it safe to let an AI write the controller.
+
+The building blocks have research roots: the Simplex architecture, live update in Erlang and MINIX 3, canary releases. PitStop's contribution is combining them inside a 1 kHz loop on QNX, with QNX's own mechanisms doing the isolation and scheduling.
 
 ## License
 
