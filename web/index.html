@@ -144,14 +144,14 @@
   #lat { width: 100%; height: 40px; display: block; margin-top: 8px; }
 
   /* ------------------------------------------------------------------ control deck */
-  .deckrow { display: flex; flex-wrap: wrap; gap: 9px; }
+  .deckrow { display: flex; flex-wrap: wrap; gap: 8px; }
   .bay2 { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 7px 9px; border-radius: 7px;
           background: #0f1318; border: 1px solid #252c36; box-shadow: inset 0 1px 3px rgba(0,0,0,.6); }
   .bay2 .label { margin: 0 6px 0 0; }
   .bay2 .label .num { display: inline-grid; place-items: center; width: 17px; height: 17px; border-radius: 50%;
                       background: var(--tape); color: #111; font-size: 10.5px; letter-spacing: 0; text-shadow: none; }
-  button.key { position: relative; display: inline-flex; align-items: center; gap: 7px; cursor: pointer;
-               padding: 7px 10px 7px 9px; border-radius: 6px; font: 600 12.5px ui-sans-serif, system-ui, sans-serif; color: var(--text);
+  button.key { position: relative; display: inline-flex; align-items: center; gap: 6px; cursor: pointer;
+               padding: 7px 8px 7px 7px; border-radius: 6px; font: 600 12.5px ui-sans-serif, system-ui, sans-serif; color: var(--text);
                background: linear-gradient(180deg, #2e3640, #1f252d); border: 1px solid #3a4350; border-bottom-color: #14181d;
                box-shadow: 0 2px 0 #07090b, inset 0 1px 0 rgba(255,255,255,.09); transition: transform .05s, box-shadow .05s; }
   button.key:hover { border-color: #56627a; }
@@ -195,6 +195,13 @@
   #log { height: 248px; }
   #log div { padding: 2px 0; border-bottom: 1px dashed #161c24; white-space: normal; }
   #log .t { color: var(--faint); display: inline-block; width: 74px; }
+  /* ?cell : only the robot cell, full window (clean video shot, reference comparison) */
+  body.cellonly .topbar, body.cellonly .rackcol, body.cellonly .deck, body.cellonly .bottom,
+  body.cellonly .chartwrap, body.cellonly .stage > h2 { display: none; }
+  body.cellonly main { display: block; padding: 0; }
+  body.cellonly .stage { padding: 0; border: 0; background: none; box-shadow: none; border-radius: 0; }
+  body.cellonly .cell { border: 0; border-radius: 0; box-shadow: none; }
+  body.cellonly #scene { height: 100vh; }
   #log .l1 { color: var(--green); } #log .l2 { color: var(--amber); } #log .l3 { color: var(--red); }
 </style>
 </head>
@@ -268,7 +275,7 @@
         <button class="key bad" data-cmd="deploy v3_crash">v3 crash</button>
         <button class="key bad" data-cmd="deploy v3_slow">v3 slow</button>
         <button class="key bad" data-cmd="deploy v3_timebomb">v3 time-bomb</button>
-        <button class="key bad" data-cmd="deploy v3_drift">v3 slow drift</button>
+        <button class="key bad" data-cmd="deploy v3_drift">v3 drift</button>
       </div>
       <div class="bay2"><span class="label"><span class="num">3</span>Chaos</span>
         <button class="key bad" data-cmd="kill active">kill -9 active</button>
@@ -278,8 +285,8 @@
         <button class="key info" id="btn-wind">side wind</button>
       </div>
       <div class="bay2"><span class="label"><span class="num">4</span>Baseline</span>
-        <button class="key warn" data-cmd="naive balance_v2">naive restart → v2 (1.5 s start-up)</button>
-        <button class="key" data-cmd="reset">reset robot</button>
+        <button class="key warn" data-cmd="naive balance_v2" title="stop v1, start v2 the usual way: 1.5 s start-up without control">naive → v2 (1.5 s)</button>
+        <button class="key" data-cmd="reset">reset</button>
       </div>
     </div>
   </section>
@@ -325,6 +332,8 @@
 <script>
 "use strict";
 const $ = (s) => document.querySelector(s);
+const CELL_ONLY = /[?&]cell\b/.test(location.search);
+if (CELL_ONLY) document.body.classList.add("cellonly");
 const DEG = 180 / Math.PI;
 let S = null, lastFrame = 0, windOn = false;
 const HIST = 600;                         // 20 s at 30 fps
@@ -577,104 +586,217 @@ function brushedPattern(g) {
 }
 
 /* ------------------------------------------------------------------ the robot cell
-   World units are metres. Track ±2.4 m, pole length 1.0 m (half-length 0.5 m in the physics). */
-const TRACK = 2.4, POLE = 1.0, BODY_W = 0.56, BODY_H = 0.2, WHEEL_R = 0.068;
-/* The track (±2.4 m) fixes the scale. The cart and wheels are drawn CART_ZOOM larger so they read
-   on video; the pole keeps its true length, and positions and angles are the true telemetry. */
-const CART_ZOOM = 1.2;
-let bg = null, view = null;
+   Drawn to true scale from the physics (qnx/common/cartpole_model.h): a 1 m uniform rod pivoted on
+   a cart whose centre travels ±2.4 m. Everything that moves is driven by live telemetry: the cart
+   position, the pole angle, the wheel rotation (rolling without slipping) and the cable carrier
+   (its bend moves at half the cart speed, as a real carrier's does). World units are metres. */
+const TRACK = 2.4;                         // cart centre travel limit (CP_TRACK)
+const POLE = 1.0;                          // rod length, pivot to tip (2 x CP_L)
+const BODY_W = 0.59, BODY_H = 0.25;        // stainless cart body
+const WHEEL_R = 0.065, WHEEL_DX = 0.2;     // wheels on the guide rail
+const MOUNT_H = 0.06;                      // bearing housing on top of the body
+const STOP_X = TRACK + BODY_W / 2 + 0.03;  // end-stop face: the cart touches it at its travel limit
+const BEAM_X = STOP_X + 0.13;              // steel beam half-length
+const PLATE_X = BEAM_X + 0.2;              // floor plate half-length
+const CHAIN_H = 0.08;                      // cable-carrier link height
+const CHAIN_LEN = 2.75;                    // carrier length parameter: covers the full travel to +2.4 m
+let bg = null, view = null, stopsLayer = null;
+
+function geom(W, H) {
+  const k = Math.min(W / (2 * BEAM_X + 0.35), 0.44 * H);           // px per metre
+  const railY = H * 0.725;                                          // top of the guide rail
+  const wheelY = railY - WHEEL_R * k;
+  const bodyBot = wheelY - 0.15 * WHEEL_R * k;
+  const bodyTop = bodyBot - BODY_H * k;
+  const pivotY = bodyTop - MOUNT_H * k;
+  return { k, cx: W / 2, railY, wallY: H * 0.745, wheelY, bodyBot, bodyTop, pivotY, W, H };
+}
+
+function rivet(g, x, y, r) {
+  g.fillStyle = "rgba(0,0,0,.45)"; g.beginPath(); g.arc(x + r * .35, y + r * .45, r, 0, Math.PI * 2); g.fill();
+  const gr = g.createRadialGradient(x - r * .35, y - r * .35, r * .1, x, y, r);
+  gr.addColorStop(0, "#a3a8ae"); gr.addColorStop(.6, "#5c6168"); gr.addColorStop(1, "#33373c");
+  g.fillStyle = gr; g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.fill();
+}
+
+function hazard(g, x, y, w, h, step) {
+  g.save(); g.beginPath(); g.rect(x, y, w, h); g.clip();
+  g.fillStyle = "#151617"; g.fillRect(x, y, w, h);
+  g.fillStyle = "#e2b40d";
+  for (let s = -h * 2; s < w + h * 2; s += step * 2) {
+    g.beginPath(); g.moveTo(x + s, y + h); g.lineTo(x + s + h, y); g.lineTo(x + s + h + step, y); g.lineTo(x + s + step, y + h); g.fill();
+  }
+  g.restore();
+}
+
+function pipe(g, path, w) {
+  // light grey galvanised conduit: dark rim, body, specular line
+  g.save(); g.lineCap = "round"; g.lineJoin = "round";
+  g.strokeStyle = "#2c3034"; g.lineWidth = w + 2; path(); g.stroke();
+  g.strokeStyle = "#a9afb5"; g.lineWidth = w; path(); g.stroke();
+  g.strokeStyle = "rgba(255,255,255,.38)"; g.lineWidth = Math.max(1, w * .28);
+  g.translate(-w * .18, -w * .18); path(); g.stroke();
+  g.restore();
+}
+
+function cable(g, path, w) {
+  g.save(); g.lineCap = "round"; g.lineJoin = "round";
+  g.strokeStyle = "#08090a"; g.lineWidth = w + 1.5; path(); g.stroke();
+  g.strokeStyle = "#1a1c1f"; g.lineWidth = w; path(); g.stroke();
+  g.strokeStyle = "rgba(255,255,255,.12)"; g.lineWidth = Math.max(1, w * .25);
+  g.translate(0, -w * .2); path(); g.stroke();
+  g.restore();
+}
 
 function buildBackground(W, H) {
   const dpr = window.devicePixelRatio || 1;
   const c = document.createElement("canvas"); c.width = W * dpr; c.height = H * dpr;
   const g = c.getContext("2d"); g.scale(dpr, dpr);
-  const k = (W - 70) / (2 * TRACK + 0.9), cx = W / 2, railY = H * 0.8;
-  view = { k, cx, railY, W, H };
+  view = geom(W, H);
+  const { k, cx, railY, wallY } = view;
+  const X = (m) => cx + m * k;
+  let rnd = 12345;
+  const rand = () => ((rnd = (rnd * 16807) % 2147483647) / 2147483647);
 
-  // back wall: steel panels with seams and rivets
-  let gr = g.createLinearGradient(0, 0, 0, railY);
-  gr.addColorStop(0, "#1c222b"); gr.addColorStop(1, "#131820");
-  g.fillStyle = gr; g.fillRect(0, 0, W, railY + 30);
-  g.drawImage(noiseCanvas(256, 256, 10, 99), 0, 0, W, railY);
-  for (let x = 0; x < W; x += 180) {
-    g.fillStyle = "rgba(0,0,0,.35)"; g.fillRect(x, 0, 2, railY);
-    g.fillStyle = "rgba(255,255,255,.04)"; g.fillRect(x + 2, 0, 1, railY);
-    for (let y = 22; y < railY - 20; y += 56) {
-      g.fillStyle = "rgba(0,0,0,.5)"; g.beginPath(); g.arc(x + 9, y + 1, 2.2, 0, Math.PI * 2); g.fill();
-      g.fillStyle = "#4a525e"; g.beginPath(); g.arc(x + 9, y, 2.0, 0, Math.PI * 2); g.fill();
+  // ---- wall: medium grey steel panels, two horizontal seams, rivets along every seam
+  let gr = g.createLinearGradient(0, 0, 0, wallY);
+  gr.addColorStop(0, "#4d535a"); gr.addColorStop(1, "#353a40");
+  g.fillStyle = gr; g.fillRect(0, 0, W, wallY);
+  const pw = 1.12 * k, rows = [0, H * 0.31, H * 0.61, wallY];
+  const firstX = cx + 0.4 * k - Math.ceil((cx + 0.4 * k) / pw) * pw;
+  for (let x = firstX; x < W; x += pw) {
+    for (let j = 0; j < rows.length - 1; j++) {
+      const v = rand();
+      g.fillStyle = v > .5 ? `rgba(255,255,255,${(v - .5) * .06})` : `rgba(0,0,0,${(.5 - v) * .12})`;
+      g.fillRect(x, rows[j], pw, rows[j + 1] - rows[j]);
+      const sh = g.createLinearGradient(0, rows[j], 0, rows[j + 1]);
+      sh.addColorStop(0, "rgba(255,255,255,.045)"); sh.addColorStop(1, "rgba(0,0,0,.08)");
+      g.fillStyle = sh; g.fillRect(x, rows[j], pw, rows[j + 1] - rows[j]);
     }
   }
-  g.fillStyle = "rgba(0,0,0,.35)"; g.fillRect(0, railY * .38, W, 2);
-  g.fillStyle = "rgba(255,255,255,.03)"; g.fillRect(0, railY * .38 + 2, W, 1);
-  // wall stencil (top right, clear of the HUD)
-  g.save(); g.font = "800 30px ui-sans-serif, system-ui, sans-serif"; g.fillStyle = "rgba(255,255,255,.04)";
-  g.textAlign = "right"; g.fillText("CELL 01 · PS-1", W - 26, railY * .38 - 14); g.restore();
-  // hazard band along the floor joint
-  g.save(); g.beginPath(); g.rect(0, railY + 22, W, 8); g.clip();
-  for (let x = -20; x < W + 20; x += 18) {
-    g.fillStyle = "#c9a100"; g.beginPath(); g.moveTo(x, railY + 30); g.lineTo(x + 9, railY + 22); g.lineTo(x + 18, railY + 22); g.lineTo(x + 9, railY + 30); g.fill();
+  g.drawImage(noiseCanvas(256, 128, 9, 99), 0, 0, W, wallY);
+  const rr_ = Math.max(1.6, 0.011 * k), rstep = 0.16 * k, roff = 0.04 * k;
+  for (let x = firstX; x < W + pw; x += pw) {
+    g.fillStyle = "rgba(0,0,0,.6)"; g.fillRect(x - 1, 0, 2, wallY);
+    g.fillStyle = "rgba(255,255,255,.06)"; g.fillRect(x + 1, 0, 1, wallY);
+    for (let y = rstep * .5; y < wallY - 0.05 * k; y += rstep) { rivet(g, x - roff, y, rr_); rivet(g, x + roff, y, rr_); }
   }
-  g.restore();
-  g.fillStyle = "rgba(0,0,0,.45)"; g.fillRect(0, railY + 22, W, 8);
-  g.globalAlpha = 1;
-  // floor: concrete with grain
-  gr = g.createLinearGradient(0, railY + 30, 0, H);
-  gr.addColorStop(0, "#262a31"); gr.addColorStop(1, "#111418");
-  g.fillStyle = gr; g.fillRect(0, railY + 30, W, H - railY - 30);
-  g.drawImage(noiseCanvas(256, 64, 18, 7), 0, railY + 30, W, H - railY - 30);
-  // rail base plate
-  const x0 = cx - (TRACK + 0.18) * k, x1 = cx + (TRACK + 0.18) * k;
-  gr = g.createLinearGradient(0, railY, 0, railY + 24);
-  gr.addColorStop(0, "#3a414b"); gr.addColorStop(1, "#1b1f25");
-  g.fillStyle = gr; rr(g, x0, railY + 2, x1 - x0, 20, 3); g.fill();
+  for (const y of rows.slice(1, 3)) {
+    g.fillStyle = "rgba(0,0,0,.6)"; g.fillRect(0, y - 1, W, 2);
+    g.fillStyle = "rgba(255,255,255,.06)"; g.fillRect(0, y + 1, W, 1);
+    for (let x = firstX + rstep * .5; x < W; x += rstep) { rivet(g, x, y - roff, rr_); rivet(g, x, y + roff, rr_); }
+  }
+  // skirting where the wall meets the floor
+  g.fillStyle = "#1e2124"; g.fillRect(0, wallY - 0.035 * k, W, 0.035 * k);
+  // stencil
+  g.save(); g.font = `800 ${Math.round(H * 0.075)}px ui-sans-serif, "Segoe UI", system-ui, sans-serif`;
+  g.fillStyle = "rgba(176,182,190,.55)"; g.textAlign = "right";
+  g.fillText("CELL 01 - PS-1", W - W * 0.025, H * 0.115); g.restore();
+
+  // ---- floor: mottled concrete
+  gr = g.createLinearGradient(0, wallY, 0, H);
+  gr.addColorStop(0, "#878a8e"); gr.addColorStop(1, "#6b6e72");
+  g.fillStyle = gr; g.fillRect(0, wallY, W, H - wallY);
+  g.save(); g.globalAlpha = .55; g.imageSmoothingEnabled = true;
+  g.drawImage(noiseCanvas(48, 10, 40, 7), 0, wallY, W, H - wallY);
+  g.globalAlpha = 1; g.drawImage(noiseCanvas(512, 96, 14, 3), 0, wallY, W, H - wallY); g.restore();
+  gr = g.createLinearGradient(0, wallY, 0, wallY + 0.12 * k);           // contact shadow at the wall
+  gr.addColorStop(0, "rgba(0,0,0,.45)"); gr.addColorStop(1, "rgba(0,0,0,0)");
+  g.fillStyle = gr; g.fillRect(0, wallY, W, 0.12 * k);
+  // floor hazard tape beyond the rail ends
+  const tapeY = railY + 0.21 * k, tapeH = 0.05 * k;
+  hazard(g, 0, tapeY, X(-BEAM_X) - 2, tapeH, 0.06 * k);
+  hazard(g, X(BEAM_X) + 2, tapeY, W - X(BEAM_X), tapeH, 0.06 * k);
+
+  // ---- conduit from the ceiling into the junction box, down the wall, along above the rail
+  const vx = X(-(STOP_X - 0.08)), boxW = 0.38 * k, boxH = 0.25 * k, boxY = H * 0.19;
+  const cy = railY - 0.085 * k, R = 0.12 * k, endX = X(-0.5), pw2 = Math.max(4, 0.036 * k);
+  pipe(g, () => { g.beginPath(); g.moveTo(vx, -5); g.lineTo(vx, boxY); }, pw2);
+  pipe(g, () => { g.beginPath(); g.moveTo(vx, boxY + boxH); g.lineTo(vx, cy - R); g.arcTo(vx, cy, vx + R, cy, R); g.lineTo(endX, cy); }, pw2);
+  const strap = (x, y, vertical) => {
+    g.fillStyle = "#5a6066";
+    if (vertical) { rr(g, x - pw2, y - 0.012 * k, pw2 * 2, 0.024 * k, 1.5); } else { rr(g, x - 0.012 * k, y - pw2, 0.024 * k, pw2 * 2, 1.5); }
+    g.fill(); g.strokeStyle = "rgba(0,0,0,.6)"; g.lineWidth = 1; g.stroke();
+  };
+  for (let y = boxY + boxH + 0.3 * k; y < cy - R - 0.1 * k; y += 0.42 * k) strap(vx, y, true);
+  for (let x = vx + R + 0.25 * k; x < endX - 0.1 * k; x += 0.5 * k) strap(x, cy, false);
+  // coupler at the conduit end, motor cable out of it down to the carrier's fixed end at x = 0
+  g.fillStyle = "#6c7279"; rr(g, endX - 0.01 * k, cy - pw2 * .9, 0.04 * k, pw2 * 1.8, 2); g.fill();
+  const anchorY = railY - CHAIN_H * k * .5;
+  cable(g, () => { g.beginPath(); g.moveTo(endX + 0.03 * k, cy); g.bezierCurveTo(X(-0.25), cy, X(-0.18), anchorY, X(-0.06), anchorY); }, Math.max(2.5, 0.016 * k));
+  // second cable from the floor at the left, over the beam end, along the tray to the same fixed end
+  cable(g, () => { g.beginPath(); g.moveTo(-4, railY + 0.16 * k); g.quadraticCurveTo(X(-BEAM_X) - 0.1 * k, railY + 0.16 * k, X(-BEAM_X) + 0.05 * k, railY - 0.012 * k); g.lineTo(X(-0.08), railY - 0.012 * k); }, Math.max(2, 0.013 * k));
+  // junction box
+  gr = g.createLinearGradient(0, boxY, 0, boxY + boxH);
+  gr.addColorStop(0, "#5b6167"); gr.addColorStop(1, "#43484e");
+  g.fillStyle = "rgba(0,0,0,.35)"; rr(g, vx - boxW / 2 + 3, boxY + 4, boxW, boxH, 3); g.fill();
+  g.fillStyle = gr; rr(g, vx - boxW / 2, boxY, boxW, boxH, 3); g.fill();
+  g.strokeStyle = "rgba(0,0,0,.55)"; g.lineWidth = 1; g.stroke();
+  g.strokeStyle = "rgba(255,255,255,.12)"; g.beginPath(); g.moveTo(vx - boxW / 2 + 3, boxY + 1); g.lineTo(vx + boxW / 2 - 3, boxY + 1); g.stroke();
+  [[-1, -1], [1, -1], [-1, 1], [1, 1]].forEach(([sx, sy]) => rivet(g, vx + sx * (boxW / 2 - 0.03 * k), boxY + boxH / 2 + sy * (boxH / 2 - 0.03 * k), Math.max(1.4, 0.009 * k)));
+  g.textAlign = "center"; g.font = `700 ${Math.max(9, 0.066 * k)}px ui-sans-serif, "Segoe UI", system-ui`;
+  g.fillStyle = "#f0b90b"; g.fillText("⚡ 24V DC", vx, boxY + boxH * .45);
+  g.fillStyle = "#e1e4e8"; g.fillText("MOTOR", vx, boxY + boxH * .78); g.textAlign = "left";
+
+  // ---- floor plate with levelling feet
+  const pT = railY + 0.33 * k, pB = pT + 0.06 * k;
+  g.fillStyle = "rgba(0,0,0,.28)"; g.beginPath(); g.ellipse(cx, pB + 0.02 * k, PLATE_X * k * 1.01, 0.035 * k, 0, 0, Math.PI * 2); g.fill();
+  gr = g.createLinearGradient(0, pT, 0, pB); gr.addColorStop(0, "#3e4247"); gr.addColorStop(1, "#22252a");
+  g.fillStyle = gr; g.fillRect(X(-PLATE_X), pT, 2 * PLATE_X * k, pB - pT);
+  g.fillStyle = "rgba(255,255,255,.12)"; g.fillRect(X(-PLATE_X), pT, 2 * PLATE_X * k, 1);
+  // ---- steel beam: guide rail on top, bolted face
+  const bTop = railY + 0.03 * k, fTop = railY + 0.05 * k, bBot = pT - 0.035 * k;
+  for (let m = -2.44; m <= 2.45; m += 0.976) {               // levelling feet between beam and plate
+    g.fillStyle = "#2b2e33"; g.fillRect(X(m) - 0.08 * k, bBot, 0.16 * k, pT - bBot);
+    g.fillStyle = "rgba(255,255,255,.1)"; g.fillRect(X(m) - 0.08 * k, bBot, 0.16 * k, 1);
+    hexBolt(g, X(m), (bBot + pT) / 2, Math.max(2, 0.012 * k));
+  }
+  gr = g.createLinearGradient(0, fTop, 0, bBot);
+  gr.addColorStop(0, "#41454a"); gr.addColorStop(.5, "#30343a"); gr.addColorStop(1, "#1f2226");
+  g.fillStyle = gr; g.fillRect(X(-BEAM_X), fTop, 2 * BEAM_X * k, bBot - fTop);
+  g.save(); g.beginPath(); g.rect(X(-BEAM_X), fTop, 2 * BEAM_X * k, bBot - fTop); g.clip();
+  g.globalAlpha = .7; g.fillStyle = brushedPattern(g); g.fillRect(X(-BEAM_X), fTop, 2 * BEAM_X * k, bBot - fTop);
+  g.globalAlpha = 1; g.drawImage(noiseCanvas(256, 16, 22, 5), X(-BEAM_X), fTop, 2 * BEAM_X * k, bBot - fTop); g.restore();
+  g.fillStyle = "rgba(0,0,0,.5)"; g.fillRect(X(-BEAM_X), bBot - 2, 2 * BEAM_X * k, 2);
+  for (let m = -BEAM_X + 0.2; m < BEAM_X - 0.1; m += 0.42) hexBolt(g, X(m), fTop + (bBot - fTop) * .5, Math.max(2.2, 0.017 * k));
+  // beam top surface and the tray behind the rail that carries the chain's lower run
+  g.fillStyle = "#4a4f55"; g.fillRect(X(-BEAM_X), bTop, 2 * BEAM_X * k, fTop - bTop);
+  g.fillStyle = "#2a2d31"; g.fillRect(X(-BEAM_X) + 0.05 * k, railY - 0.012 * k, 2 * BEAM_X * k - 0.1 * k, 0.014 * k);
+  // polished guide rail the wheels run on
+  gr = g.createLinearGradient(0, railY, 0, bTop);
+  gr.addColorStop(0, "#f3f5f7"); gr.addColorStop(.5, "#a6adb4"); gr.addColorStop(1, "#5f666d");
+  g.fillStyle = gr; g.fillRect(X(-STOP_X), railY, 2 * STOP_X * k, bTop - railY);
+  for (let m = -STOP_X + 0.1; m < STOP_X; m += 0.42) { g.fillStyle = "rgba(0,0,0,.35)"; g.beginPath(); g.arc(X(m), railY + (bTop - railY) / 2, Math.max(1, 0.006 * k), 0, Math.PI * 2); g.fill(); }
+  // end stops go on their own layer: drawn after the cable carrier (which runs behind them in a
+  // tray) and before the cart (which stops against them)
+  const sc = document.createElement("canvas"); sc.width = W * dpr; sc.height = H * dpr;
+  { const g = sc.getContext("2d"); g.scale(dpr, dpr);
+  // end stops: hazard-striped posts on the beam ends, rubber bumper on the inner face
+  for (const side of [-1, 1]) {
+    const inner = X(side * STOP_X), w = 0.11 * k, top = railY - 0.25 * k, bot = fTop + 0.09 * k;
+    const x0 = side < 0 ? inner - w : inner;
+    hazard(g, x0, top, w, bot - top, 0.05 * k);
+    g.strokeStyle = "rgba(0,0,0,.7)"; g.lineWidth = 1; g.strokeRect(x0, top, w, bot - top);
+    g.fillStyle = "rgba(255,255,255,.12)"; g.fillRect(x0, top, w, 1.5);
+    g.fillStyle = "#0e0f10"; rr(g, side < 0 ? inner : inner - 0.025 * k, railY - 0.13 * k, 0.025 * k, 0.1 * k, 3); g.fill();
+    hexBolt(g, x0 + w / 2, top + 0.035 * k, Math.max(1.8, 0.012 * k));
+  }
+  }
+  stopsLayer = sc;
+  // carrier fixed end (bracket on the tray at x = 0)
+  g.fillStyle = "#3b4046"; rr(g, X(-0.07), railY - CHAIN_H * k - 0.005 * k, 0.07 * k, CHAIN_H * k + 0.01 * k, 2); g.fill();
   g.strokeStyle = "rgba(0,0,0,.6)"; g.stroke();
-  // polished rail on top
-  gr = g.createLinearGradient(0, railY - 4, 0, railY + 4);
-  gr.addColorStop(0, "#f1f4f8"); gr.addColorStop(.45, "#9aa2ad"); gr.addColorStop(1, "#4d545e");
-  g.fillStyle = gr; g.fillRect(x0 + 6, railY - 4, x1 - x0 - 12, 7);
-  // bolts and scale every 0.4 m / 0.5 m
-  for (let m = -TRACK; m <= TRACK + 1e-6; m += 0.4) hexBolt(g, cx + m * k, railY + 14, 4);
-  g.font = "10px ui-monospace, Consolas, monospace"; g.fillStyle = "#6f7887"; g.textAlign = "center";
+  // scale on the floor below the plate
+  g.textAlign = "center"; g.font = `${Math.max(9, 0.062 * k)}px ui-monospace, Consolas, monospace`;
   for (let m = -2; m <= 2; m += 0.5) {
-    const x = cx + m * k;
-    g.fillStyle = "#59616e"; g.fillRect(x, railY + 30, 1, m % 1 === 0 ? 9 : 5);
-    if (m % 1 === 0) { g.fillStyle = "#7b8493"; g.fillText(`${m > 0 ? "+" : ""}${m} m`, x, railY + 47); }
+    const x = X(m);
+    g.fillStyle = "rgba(225,228,232,.75)"; g.fillRect(x - .5, pT + 2, 1, m % 1 === 0 ? 0.03 * k : 0.018 * k);
+    if (m % 1 === 0) g.fillText(`${m > 0 ? "+" : m < 0 ? "−" : ""}${Math.abs(m)} m`, x, pB + 0.085 * k);
   }
   g.textAlign = "left";
-  // end stops: yellow/black blocks with rubber bumpers
-  for (const side of [-1, 1]) {
-    const ex = cx + side * (TRACK + 0.12) * k, w = 0.12 * k, h = 46;
-    g.save(); rr(g, ex - w / 2, railY - h + 6, w, h, 3); g.clip();
-    g.fillStyle = "#1a1b1d"; g.fillRect(ex - w / 2, railY - h, w, h + 10);
-    g.fillStyle = "#f2c200";
-    for (let y = -h; y < 20; y += 12) { g.beginPath(); g.moveTo(ex - w, railY + y); g.lineTo(ex + w, railY + y - 16); g.lineTo(ex + w, railY + y - 10); g.lineTo(ex - w, railY + y + 6); g.fill(); }
-    g.restore();
-    g.strokeStyle = "rgba(0,0,0,.7)"; rr(g, ex - w / 2, railY - h + 6, w, h, 3); g.stroke();
-    g.fillStyle = "#0d0e10"; rr(g, ex - side * w / 2 - (side > 0 ? 7 : 0), railY - 26, 7, 18, 3); g.fill();
-    hexBolt(g, ex, railY - h + 14, 3.2);
-  }
-  // junction box at the far left of the wall; its conduit runs down and along the floor tray to
-  // the cable-carrier anchor at the centre, well away from where the pole swings
-  const jx = cx - (TRACK + 0.05) * k + 6, jy = railY * .38 + 14;
-  g.strokeStyle = "#0e1115"; g.lineWidth = 8; g.lineCap = "round";
-  g.beginPath(); g.moveTo(jx, jy + 44); g.lineTo(jx, railY - 30); g.quadraticCurveTo(jx, railY - 22, jx + 10, railY - 22);
-  g.lineTo(cx - 20, railY - 22); g.stroke();
-  g.strokeStyle = "#2b313a"; g.lineWidth = 5; g.stroke();
-  g.strokeStyle = "rgba(255,255,255,.08)"; g.lineWidth = 1; g.stroke();
-  for (let x = jx + 40; x < cx - 30; x += 70) { g.fillStyle = "#3d4450"; rr(g, x, railY - 27, 6, 10, 1.5); g.fill(); }
-  gr = g.createLinearGradient(jx, jy, jx + 60, jy + 46); gr.addColorStop(0, "#3a414c"); gr.addColorStop(1, "#22272e");
-  g.fillStyle = gr; rr(g, jx - 30, jy, 60, 44, 4); g.fill(); g.strokeStyle = "rgba(0,0,0,.7)"; g.lineWidth = 1; g.stroke();
-  [[-24, 6], [24, 6], [-24, 38], [24, 38]].forEach(([dx, dy]) => hexBolt(g, jx + dx, jy + dy, 2.4));
-  g.fillStyle = "#f2c200"; g.font = "700 9px ui-sans-serif, system-ui"; g.textAlign = "center";
-  g.fillText("⚡ 24V DC", jx, jy + 20); g.fillStyle = "#8b94a3"; g.fillText("MOTOR", jx, jy + 32); g.textAlign = "left";
-  g.lineCap = "butt";
-  // cable-carrier anchor at the centre of the travel
-  g.fillStyle = "#2b3038"; rr(g, cx - 18, railY - 28, 36, 14, 2); g.fill();
-  g.strokeStyle = "rgba(0,0,0,.6)"; g.stroke();
-  hexBolt(g, cx - 11, railY - 21, 2.6); hexBolt(g, cx + 11, railY - 21, 2.6);
-  // vignette
-  gr = g.createRadialGradient(W / 2, H * .55, H * .2, W / 2, H * .55, W * .7);
-  gr.addColorStop(0, "rgba(0,0,0,0)"); gr.addColorStop(1, "rgba(0,0,0,.55)");
+  // soft vignette
+  gr = g.createRadialGradient(W / 2, H * .55, H * .25, W / 2, H * .55, W * .72);
+  gr.addColorStop(0, "rgba(0,0,0,0)"); gr.addColorStop(1, "rgba(0,0,0,.3)");
   g.fillStyle = gr; g.fillRect(0, 0, W, H);
   bg = c;
 }
@@ -688,76 +810,78 @@ function wheel(g, x, y, r, rot, ghost) {
     g.restore(); return;
   }
   let gr = g.createRadialGradient(-r * .3, -r * .3, r * .2, 0, 0, r);
-  gr.addColorStop(0, "#3a3d42"); gr.addColorStop(.7, "#1a1b1e"); gr.addColorStop(1, "#0b0b0d");
+  gr.addColorStop(0, "#3b3d41"); gr.addColorStop(.75, "#1b1c1f"); gr.addColorStop(1, "#0c0c0e");
   g.fillStyle = gr; g.beginPath(); g.arc(0, 0, r, 0, Math.PI * 2); g.fill();
   g.rotate(rot);
-  g.strokeStyle = "rgba(0,0,0,.65)"; g.lineWidth = 1.6;
-  for (let i = 0; i < 18; i++) { g.rotate(Math.PI * 2 / 18); g.beginPath(); g.moveTo(r * .82, 0); g.lineTo(r, 0); g.stroke(); }
-  gr = g.createRadialGradient(-r * .15, -r * .2, 1, 0, 0, r * .55);
-  gr.addColorStop(0, "#e9edf2"); gr.addColorStop(.6, "#8d96a2"); gr.addColorStop(1, "#4a515b");
-  g.fillStyle = gr; g.beginPath(); g.arc(0, 0, r * .55, 0, Math.PI * 2); g.fill();
+  gr = g.createRadialGradient(-r * .15, -r * .2, 1, 0, 0, r * .66);
+  gr.addColorStop(0, "#f1f3f6"); gr.addColorStop(.55, "#a3aab3"); gr.addColorStop(1, "#555c65");
+  g.fillStyle = gr; g.beginPath(); g.arc(0, 0, r * .66, 0, Math.PI * 2); g.fill();
+  g.strokeStyle = "rgba(0,0,0,.45)"; g.lineWidth = 1; g.stroke();
   g.fillStyle = "#2a2f36";
-  for (let i = 0; i < 5; i++) { g.rotate(Math.PI * 2 / 5); g.beginPath(); g.arc(r * .33, 0, r * .07, 0, Math.PI * 2); g.fill(); }
+  for (let i = 0; i < 5; i++) { g.rotate(Math.PI * 2 / 5); g.beginPath(); g.arc(r * .36, 0, Math.max(.8, r * .07), 0, Math.PI * 2); g.fill(); }
   g.fillStyle = "#1b1f25"; g.beginPath(); g.arc(0, 0, r * .14, 0, Math.PI * 2); g.fill();
   g.restore();
 }
 
-function dragChain(g, cartX, attachY) {
-  // cable carrier: lower run fixed from the anchor at the centre, loop to the right of the cart, upper run to the cart
-  const { k, cx, railY } = view;
-  const ax = cx, lowY = railY - 12, hiY = attachY;
+/* cable carrier: fixed end at x = 0 on the tray behind the rail, moving end on the cart's right
+   side. Its length is fixed, so the bend sits at (cart end + fixed end + CHAIN_LEN) / 2 and moves
+   at half the cart's speed. Long enough for the cart to reach +2.4 m. */
+function cableCarrier(g, cartX) {
+  const { k, cx, bodyTop, railY } = view;
+  const h = CHAIN_H * k;
+  const ax = cx, attachX = cartX + (BODY_W / 2) * k + 0.01 * k;
+  const hiY = bodyTop + BODY_H * k * .55, lowY = railY - h / 2 - 0.01 * k;
   const r = (lowY - hiY) / 2;
-  const Lc = 2.55 * k;
-  const loopX = Math.min((ax + cartX + Lc) / 2, cx + (TRACK + 0.05) * k);
-  const pts = [];
-  // links laid end to end along the path; each link is a plastic shell with a pin on each side
-  const step = 12;
-  for (let x = loopX; x >= cartX; x -= step) pts.push([x, hiY, 0]);
-  for (let a = Math.PI / 2; a >= -Math.PI / 2; a -= step / r) pts.push([loopX + Math.cos(a) * r, hiY + r - Math.sin(a) * r, -a + Math.PI / 2]);
-  for (let x = loopX; x >= ax; x -= step) pts.push([x, lowY, Math.PI]);
-  g.save();
-  g.strokeStyle = "#0b0d10"; g.lineWidth = 15; g.lineJoin = "round";      // shadow body under the links
-  g.beginPath(); pts.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y))); g.stroke();
-  g.restore();
-  for (const [x, y, a] of pts) {
+  const loopX = (attachX + ax + CHAIN_LEN * k) / 2;
+  const l1 = loopX - attachX, l2 = Math.PI * r, l3 = loopX - ax;
+  const at = (d) => {
+    if (d <= l1) return [attachX + d, hiY, 0];
+    if (d <= l1 + l2) { const a = -Math.PI / 2 + (d - l1) / r; return [loopX + Math.cos(a) * r, hiY + r + Math.sin(a) * r, a + Math.PI / 2]; }
+    return [loopX - (d - l1 - l2), lowY, Math.PI];
+  };
+  const path = () => { g.beginPath(); g.moveTo(attachX, hiY); g.lineTo(loopX, hiY); g.arc(loopX, hiY + r, r, -Math.PI / 2, Math.PI / 2); g.lineTo(ax, lowY); };
+  g.save(); g.lineJoin = "round";
+  g.strokeStyle = "#060708"; g.lineWidth = h + 2; path(); g.stroke();
+  g.strokeStyle = "#17191c"; g.lineWidth = h; path(); g.stroke();
+  g.strokeStyle = "#24272b"; g.lineWidth = h * .55; path(); g.stroke();
+  const link = 0.055 * k, total = l1 + l2 + l3;
+  for (let d = link; d < total; d += link) {
+    const [x, y, a] = at(d);
     g.save(); g.translate(x, y); g.rotate(a);
-    const gr = g.createLinearGradient(0, -7, 0, 7);
-    gr.addColorStop(0, "#3b414a"); gr.addColorStop(.5, "#22262c"); gr.addColorStop(1, "#141619");
-    g.fillStyle = gr; rr(g, -6.5, -7, 13, 14, 2.5); g.fill();
-    g.strokeStyle = "rgba(0,0,0,.7)"; g.lineWidth = 1; g.stroke();
-    g.fillStyle = "#59606b"; g.beginPath(); g.arc(-4, 0, 1.6, 0, Math.PI * 2); g.arc(4, 0, 1.6, 0, Math.PI * 2); g.fill();
+    g.fillStyle = "#050606"; g.fillRect(-0.8, -h / 2, 1.6, h);                  // joint between links
+    g.fillStyle = "rgba(255,255,255,.09)"; g.fillRect(1, -h / 2 + 1, 1, h - 2);
+    g.fillStyle = "#3a3e44"; g.beginPath(); g.arc(link / 2, 0, Math.max(1, h * .1), 0, Math.PI * 2); g.fill();
+    g.fillStyle = "rgba(255,255,255,.1)"; g.fillRect(-link / 2 + 2, -h / 2 + 1, link - 4, 1);
     g.restore();
   }
+  g.restore();
+  // mounting bracket on the cart
+  g.fillStyle = "#4b5157"; rr(g, attachX - 0.02 * k, hiY - h * .65, 0.03 * k, h * 1.3, 2); g.fill();
+  g.strokeStyle = "rgba(0,0,0,.6)"; g.lineWidth = 1; g.stroke();
 }
 
-function drawRobot(g, x, th, ghost, force) {
-  const { k, cx, railY } = view;
+function drawRobot(g, x, th, ghost) {
+  const { k, cx, railY, wheelY, bodyTop, pivotY } = view;
   const px = cx + x * k;
-  const kc = k * CART_ZOOM;
-  const r = WHEEL_R * kc, bw = BODY_W * kc, bh = BODY_H * kc;
-  const wheelY = railY - 4 - r;
-  const bodyY = wheelY - r * .35 - bh;             // top of body
-  const pivX = px, pivY = bodyY - 4;
-  const rot = x / WHEEL_R;                         // wheels roll with the cart
-  const L = POLE * k, pw = Math.max(6, 0.042 * k);
-  const tipX = pivX + Math.sin(th) * L, tipY = pivY - Math.cos(th) * L;
+  const r = WHEEL_R * k, bw = BODY_W * k, bh = BODY_H * k;
+  const rot = x / WHEEL_R;                          // rolling without slipping: angle = distance / radius
+  const L = POLE * k, rodW = Math.max(3, 0.034 * k);
+  const tipX = px + Math.sin(th) * L, tipY = pivotY - Math.cos(th) * L;
 
   if (ghost) {
     g.save();
     g.strokeStyle = "rgba(51,214,255,.85)"; g.fillStyle = "rgba(51,214,255,.07)"; g.lineWidth = 1.5;
     g.shadowColor = "rgba(51,214,255,.8)"; g.shadowBlur = 10;
-    rr(g, px - bw / 2, bodyY, bw, bh, 5); g.fill(); g.stroke();
-    wheel(g, px - bw * .3, wheelY, r, rot, true); wheel(g, px + bw * .3, wheelY, r, rot, true);
-    g.beginPath(); g.moveTo(pivX, pivY); g.lineTo(tipX, tipY); g.lineWidth = 3; g.stroke();
-    g.beginPath(); g.arc(tipX, tipY, 0.05 * k, 0, Math.PI * 2); g.stroke();
-    // label above the twin's tip, tied to it with a thin leader line
+    rr(g, px - bw / 2, bodyTop, bw, bh, 4); g.fill(); g.stroke();
+    wheel(g, px - WHEEL_DX * k, wheelY, r, rot, true); wheel(g, px + WHEEL_DX * k, wheelY, r, rot, true);
+    g.beginPath(); g.moveTo(px, pivotY); g.lineTo(tipX, tipY); g.lineWidth = 3; g.stroke();
+    g.beginPath(); g.arc(tipX, tipY, 0.045 * k, 0, Math.PI * 2); g.stroke();
     g.shadowBlur = 0;
     const lx = tipX + 14, ly = Math.max(16, tipY - 22);
     g.strokeStyle = "rgba(51,214,255,.6)"; g.lineWidth = 1;
-    g.beginPath(); g.moveTo(tipX + 0.05 * k, tipY - 4); g.lineTo(lx, ly + 4); g.stroke();
+    g.beginPath(); g.moveTo(tipX + 0.045 * k, tipY - 4); g.lineTo(lx, ly + 4); g.stroke();
     g.font = "700 11px ui-monospace, Consolas, monospace";
-    const label = "DIGITAL TWIN";
-    const tw = g.measureText(label).width + 12;
+    const label = "DIGITAL TWIN", tw = g.measureText(label).width + 12;
     g.fillStyle = "rgba(6,24,30,.85)"; rr(g, lx, ly - 10, tw, 18, 4); g.fill();
     g.strokeStyle = "rgba(51,214,255,.7)"; g.stroke();
     g.fillStyle = "#9cecff"; g.fillText(label, lx + 6, ly + 3);
@@ -765,115 +889,100 @@ function drawRobot(g, x, th, ghost, force) {
     return;
   }
 
-  // floor shadow
-  let gr = g.createRadialGradient(px, railY + 34, 4, px, railY + 34, bw * .9);
-  gr.addColorStop(0, "rgba(0,0,0,.55)"); gr.addColorStop(1, "rgba(0,0,0,0)");
-  g.fillStyle = gr; g.beginPath(); g.ellipse(px, railY + 36, bw * .9, 9, 0, 0, Math.PI * 2); g.fill();
-  g.save(); g.globalAlpha = .28; g.strokeStyle = "#000"; g.lineWidth = pw; g.lineCap = "round";
-  g.beginPath(); g.moveTo(px, railY + 36); g.lineTo(px + Math.sin(th) * L * .9 + L * .25, railY + 36 + 10); g.stroke(); g.restore();
+  // soft shadow of the cart on the beam top and on the wall behind
+  let gr = g.createRadialGradient(px, railY + 0.03 * k, 2, px, railY + 0.03 * k, bw * .75);
+  gr.addColorStop(0, "rgba(0,0,0,.5)"); gr.addColorStop(1, "rgba(0,0,0,0)");
+  g.fillStyle = gr; g.beginPath(); g.ellipse(px, railY + 0.03 * k, bw * .75, 0.04 * k, 0, 0, Math.PI * 2); g.fill();
+  gr = g.createRadialGradient(px + 0.04 * k, bodyTop + bh * .5, 4, px + 0.04 * k, bodyTop + bh * .5, bw * .8);
+  gr.addColorStop(0, "rgba(0,0,0,.13)"); gr.addColorStop(1, "rgba(0,0,0,0)");
+  g.fillStyle = gr; g.fillRect(px - bw, bodyTop - bh * .3, bw * 2, bh * 1.6);
 
-  // cable carrier behind the cart
-  dragChain(g, px - bw * .1, bodyY + bh * .45);
+  cableCarrier(g, px);
+  if (stopsLayer) g.drawImage(stopsLayer, 0, 0, view.W, view.H);
 
-  // carriage block on the rail
-  gr = g.createLinearGradient(0, railY - 12, 0, railY + 2);
-  gr.addColorStop(0, "#5c6470"); gr.addColorStop(1, "#262b33");
-  g.fillStyle = gr; rr(g, px - bw * .42, railY - 10, bw * .84, 10, 2); g.fill();
+  // carriage block between the wheels
+  g.fillStyle = "#1d2024"; rr(g, px - WHEEL_DX * k, wheelY - r * .55, 2 * WHEEL_DX * k, r * .9, 2); g.fill();
+  wheel(g, px - WHEEL_DX * k, wheelY, r, rot, false);
+  wheel(g, px + WHEEL_DX * k, wheelY, r, rot, false);
 
-  // motor housing under the body (dark, finned)
-  gr = g.createLinearGradient(0, bodyY + bh, 0, wheelY + r * .4);
-  gr.addColorStop(0, "#2a2e34"); gr.addColorStop(1, "#121418");
-  g.fillStyle = gr; rr(g, px - bw * .17, bodyY + bh - 2, bw * .34, r * 1.25, 3); g.fill();
-  g.fillStyle = "rgba(255,255,255,.06)";
-  for (let i = 0; i < 6; i++) g.fillRect(px - bw * .15 + i * bw * .055, bodyY + bh + 2, 2, r * .9);
-
-  wheel(g, px - bw * .3, wheelY, r, rot, false);
-  wheel(g, px + bw * .3, wheelY, r, rot, false);
-
-  // brushed aluminium body
-  rr(g, px - bw / 2, bodyY, bw, bh, 6);
-  gr = g.createLinearGradient(0, bodyY, 0, bodyY + bh);
-  gr.addColorStop(0, "#dfe3e9"); gr.addColorStop(.18, "#b4bbc5"); gr.addColorStop(.55, "#8b939e"); gr.addColorStop(1, "#5f6670");
+  // brushed stainless body
+  rr(g, px - bw / 2, bodyTop, bw, bh, 0.018 * k);
+  gr = g.createLinearGradient(0, bodyTop, 0, bodyTop + bh);
+  gr.addColorStop(0, "#e2e5e9"); gr.addColorStop(.12, "#c3c8ce"); gr.addColorStop(.6, "#9aa1a9"); gr.addColorStop(1, "#6f767e");
   g.fillStyle = gr; g.fill();
-  g.save(); g.clip(); g.globalAlpha = .9; g.fillStyle = brushedPattern(g); g.fillRect(px - bw / 2, bodyY, bw, bh); g.restore();
-  g.strokeStyle = "rgba(0,0,0,.65)"; g.lineWidth = 1.2; rr(g, px - bw / 2, bodyY, bw, bh, 6); g.stroke();
-  g.strokeStyle = "rgba(255,255,255,.45)"; g.lineWidth = 1; g.beginPath(); g.moveTo(px - bw / 2 + 6, bodyY + 1.2); g.lineTo(px + bw / 2 - 6, bodyY + 1.2); g.stroke();
-  // inset control panel with vent, label and status LED
-  const ipx = px - bw * .36, ipy = bodyY + bh * .26, ipw = bw * .72, iph = bh * .52;
-  gr = g.createLinearGradient(0, ipy, 0, ipy + iph); gr.addColorStop(0, "#15181d"); gr.addColorStop(1, "#22262d");
+  g.save(); g.clip(); g.globalAlpha = .85; g.fillStyle = brushedPattern(g); g.fillRect(px - bw / 2, bodyTop, bw, bh);
+  gr = g.createLinearGradient(px - bw / 2, 0, px + bw / 2, 0);                      // side falloff
+  gr.addColorStop(0, "rgba(0,0,0,.18)"); gr.addColorStop(.2, "rgba(0,0,0,0)"); gr.addColorStop(.8, "rgba(0,0,0,0)"); gr.addColorStop(1, "rgba(0,0,0,.22)");
+  g.globalAlpha = 1; g.fillStyle = gr; g.fillRect(px - bw / 2, bodyTop, bw, bh); g.restore();
+  g.strokeStyle = "rgba(0,0,0,.6)"; g.lineWidth = 1.2; rr(g, px - bw / 2, bodyTop, bw, bh, 0.018 * k); g.stroke();
+  g.strokeStyle = "rgba(255,255,255,.55)"; g.lineWidth = 1;
+  g.beginPath(); g.moveTo(px - bw / 2 + 5, bodyTop + 1.2); g.lineTo(px + bw / 2 - 5, bodyTop + 1.2); g.stroke();
+  [[-1, -1], [1, -1], [-1, 1], [1, 1]].forEach(([sx, sy]) =>
+    rivet(g, px + sx * (bw / 2 - 0.028 * k), bodyTop + bh / 2 + sy * (bh / 2 - 0.028 * k), Math.max(1.4, 0.009 * k)));
+  // front panel: vents, label, status LED
+  const ipx = px - bw * .4, ipy = bodyTop + bh * .26, ipw = bw * .8, iph = bh * .5;
+  gr = g.createLinearGradient(0, ipy, 0, ipy + iph); gr.addColorStop(0, "#15181b"); gr.addColorStop(1, "#262a2f");
   g.fillStyle = gr; rr(g, ipx, ipy, ipw, iph, 3); g.fill();
-  g.strokeStyle = "rgba(255,255,255,.12)"; g.stroke();
-  for (let i = 0; i < 7; i++) { g.fillStyle = "#0a0b0d"; rr(g, ipx + 8 + i * 6, ipy + iph * .25, 3, iph * .5, 1.5); g.fill(); }
-  g.font = `700 ${Math.max(9, iph * .42)}px ui-monospace, Consolas, monospace`;
-  g.fillStyle = "#c9ced6"; g.fillText("PS-1", ipx + ipw * .45, ipy + iph * .68);
+  g.strokeStyle = "rgba(255,255,255,.18)"; g.lineWidth = 1; g.stroke();
+  const vents = 9, vw = ipw * .3 / vents;
+  for (let i = 0; i < vents; i++) { g.fillStyle = "#07080a"; rr(g, ipx + ipw * .05 + i * vw, ipy + iph * .22, vw * .55, iph * .56, 1); g.fill(); }
+  g.font = `700 ${Math.max(9, iph * .56)}px ui-sans-serif, "Segoe UI", system-ui`;
+  g.fillStyle = "#eef0f3"; g.fillText("PS-1", ipx + ipw * .45, ipy + iph * .66);
   const ledCol = S && S.fallen ? "#ff4b59" : S && S.src === 1 ? "#39e07f" : S && S.src === 0 ? "#ff4b59" : "#ffb21f";
-  g.save(); g.shadowColor = ledCol; g.shadowBlur = 10; g.fillStyle = ledCol;
-  g.beginPath(); g.arc(ipx + ipw - 9, ipy + iph / 2, 3.2, 0, Math.PI * 2); g.fill(); g.restore();
-  // corner bolts
-  [[-1, -1], [1, -1], [-1, 1], [1, 1]].forEach(([sx, sy]) => hexBolt(g, px + sx * (bw / 2 - 7), bodyY + bh / 2 + sy * (bh / 2 - 7), 3.3));
+  g.save(); g.shadowColor = ledCol; g.shadowBlur = 12; g.fillStyle = ledCol;
+  g.beginPath(); g.arc(ipx + ipw - iph * .38, ipy + iph / 2, Math.max(2.2, iph * .15), 0, Math.PI * 2); g.fill(); g.restore();
 
-  // force arrow on the floor
-  if (Math.abs(force) > 0.15) {
-    const len = Math.max(-1, Math.min(1, force / 30)) * 0.9 * k, ay = railY + 60;
-    g.save(); g.globalAlpha = .9;
-    gr = g.createLinearGradient(px, 0, px + len, 0); gr.addColorStop(0, "rgba(255,138,30,.15)"); gr.addColorStop(1, "rgba(255,138,30,.95)");
-    g.strokeStyle = gr; g.lineWidth = 5; g.lineCap = "round"; g.beginPath(); g.moveTo(px, ay); g.lineTo(px + len, ay); g.stroke();
-    const d = Math.sign(len); g.fillStyle = "#ff8a1e";
-    g.beginPath(); g.moveTo(px + len + d * 9, ay); g.lineTo(px + len - d * 2, ay - 7); g.lineTo(px + len - d * 2, ay + 7); g.fill();
-    g.font = "700 11px ui-monospace, Consolas, monospace"; g.fillStyle = "#ffb070"; g.textAlign = "center";
-    g.fillText(`motor ${force.toFixed(1)} N`, px + len / 2, ay + 18); g.textAlign = "left";
-    g.restore();
-  }
+  // pole mount, fixed to the cart: base plate, stainless bearing block, angle encoder beside the pivot
+  const steel = (x0, x1) => {
+    const s = g.createLinearGradient(x0, 0, x1, 0);
+    s.addColorStop(0, "#5d646c"); s.addColorStop(.35, "#e9ecef"); s.addColorStop(.65, "#a8afb6"); s.addColorStop(1, "#4f565e");
+    return s;
+  };
+  const green = (x0, x1) => {
+    const s = g.createLinearGradient(x0, 0, x1, 0);
+    s.addColorStop(0, "#0f3f21"); s.addColorStop(.35, "#46c977"); s.addColorStop(.62, "#1f8a47"); s.addColorStop(1, "#0c3219");
+    return s;
+  };
+  const baseTop = bodyTop - 0.018 * k;
+  g.fillStyle = "#2a2e33"; rr(g, px - 0.08 * k, baseTop, 0.16 * k, bodyTop - baseTop + 1, 2); g.fill();
+  g.strokeStyle = "rgba(0,0,0,.6)"; g.lineWidth = 1; g.stroke();
+  rivet(g, px - 0.06 * k, (baseTop + bodyTop) / 2, Math.max(1.1, 0.007 * k));
+  rivet(g, px + 0.06 * k, (baseTop + bodyTop) / 2, Math.max(1.1, 0.007 * k));
+  const blkW = 0.07 * k;
+  g.fillStyle = steel(px - blkW / 2, px + blkW / 2); rr(g, px - blkW / 2, pivotY - 0.01 * k, blkW, baseTop - pivotY + 0.01 * k, 2); g.fill();
+  g.strokeStyle = "rgba(0,0,0,.5)"; g.stroke();
+  // encoder: green cylinder on the right of the block, with its signal cable down to the cart
+  const ex = px + blkW / 2, eY = pivotY - 0.016 * k, eL = 0.055 * k, eD = 0.032 * k;
+  cable(g, () => { g.beginPath(); g.moveTo(ex + eL, eY + eD / 2); g.quadraticCurveTo(ex + eL + 0.03 * k, eY + eD, ex + eL + 0.02 * k, bodyTop + 1); }, Math.max(1.5, 0.008 * k));
+  const eg = g.createLinearGradient(0, eY, 0, eY + eD);
+  eg.addColorStop(0, "#1a6b38"); eg.addColorStop(.35, "#52d283"); eg.addColorStop(.7, "#1f8a47"); eg.addColorStop(1, "#0d3a1e");
+  g.fillStyle = eg; rr(g, ex, eY, eL, eD, 2); g.fill();
+  g.fillStyle = "#16181b"; rr(g, ex + eL - 0.008 * k, eY + 1, 0.01 * k, eD - 2, 1); g.fill();
 
-  // tilt gauge at the pivot: ±6° rollback envelope
-  const gR = 0.34 * k;
-  g.save(); g.lineWidth = 6;
-  g.strokeStyle = "rgba(57,224,127,.22)"; g.beginPath(); g.arc(pivX, pivY, gR, -Math.PI / 2 - 6 / DEG, -Math.PI / 2 + 6 / DEG); g.stroke();
-  g.strokeStyle = "rgba(255,75,89,.16)";
-  g.beginPath(); g.arc(pivX, pivY, gR, -Math.PI / 2 - 30 / DEG, -Math.PI / 2 - 6 / DEG); g.stroke();
-  g.beginPath(); g.arc(pivX, pivY, gR, -Math.PI / 2 + 6 / DEG, -Math.PI / 2 + 30 / DEG); g.stroke();
-  g.lineWidth = 1; g.strokeStyle = "rgba(255,255,255,.35)";
-  for (let a = -30; a <= 30; a += 6) {
-    const ar = -Math.PI / 2 + a / DEG, rr1 = gR + 5, rr2 = gR + (a % 30 === 0 || a === 0 ? 12 : 8);
-    g.beginPath(); g.moveTo(pivX + Math.cos(ar) * rr1, pivY + Math.sin(ar) * rr1); g.lineTo(pivX + Math.cos(ar) * rr2, pivY + Math.sin(ar) * rr2); g.stroke();
-  }
+  // pole: stainless shaft out of the pivot, green collar, stainless rod, end cap; turns about the pivot
+  g.save(); g.translate(px, pivotY); g.rotate(th);
+  const shW = 0.042 * k;
+  g.fillStyle = steel(-shW / 2, shW / 2); g.fillRect(-shW / 2, -0.055 * k, shW, 0.055 * k);
+  const cw = 0.052 * k, cTop = -0.095 * k;
+  g.fillStyle = green(-cw / 2, cw / 2); rr(g, -cw / 2, cTop, cw, 0.04 * k, 2); g.fill();
+  g.fillStyle = "rgba(0,0,0,.55)"; g.fillRect(-cw / 2, cTop + 0.02 * k - .5, cw, 1);
+  g.fillStyle = steel(-rodW / 2, rodW / 2); g.fillRect(-rodW / 2, -L + 0.02 * k, rodW, L - 0.02 * k + cTop);
+  const ew = 0.1 * k, eh = 0.09 * k;
+  g.fillStyle = steel(-ew / 2, ew / 2); rr(g, -ew / 2, -L - eh / 2, ew, eh, 0.012 * k); g.fill();
+  g.strokeStyle = "rgba(0,0,0,.5)"; g.lineWidth = 1; g.stroke();
+  g.fillStyle = "rgba(0,0,0,.3)"; g.fillRect(-ew / 2, -L + eh * .2, ew, 1);
+  g.fillStyle = "rgba(255,255,255,.5)"; g.beginPath(); g.ellipse(0, -L - eh / 2 + 1.5, ew * .42, Math.max(1, eh * .07), 0, 0, Math.PI * 2); g.fill();
   g.restore();
-
-  // pole: anodised aluminium rod
-  g.save(); g.translate(pivX, pivY); g.rotate(th);
-  gr = g.createLinearGradient(-pw / 2, 0, pw / 2, 0);
-  gr.addColorStop(0, "#6c7480"); gr.addColorStop(.35, "#eef1f5"); gr.addColorStop(.6, "#a7aeb8"); gr.addColorStop(1, "#4e5560");
-  g.fillStyle = gr; rr(g, -pw / 2, -L, pw, L, pw / 2); g.fill();
-  g.strokeStyle = "rgba(0,0,0,.45)"; g.lineWidth = 1; g.stroke();
-  // tilt band on the rod: green inside the envelope, amber near it, red outside
-  const tilt = Math.abs(th) * DEG;
-  const band = tilt > 6 ? "#ff4b59" : tilt > 3 ? "#ffb21f" : "#39e07f";
-  g.shadowColor = band; g.shadowBlur = 10; g.fillStyle = band; g.fillRect(-pw / 2 - 1, -L * .52, pw + 2, 5); g.shadowBlur = 0;
-  // steel weight at the top
-  const mw = 0.14 * k, mh = 0.1 * k;
-  gr = g.createLinearGradient(-mw / 2, 0, mw / 2, 0);
-  gr.addColorStop(0, "#3d434c"); gr.addColorStop(.3, "#dfe4ea"); gr.addColorStop(.55, "#9099a5"); gr.addColorStop(1, "#353b44");
-  g.fillStyle = gr; rr(g, -mw / 2, -L - mh / 2, mw, mh, 4); g.fill();
-  g.strokeStyle = "rgba(0,0,0,.6)"; g.stroke();
-  g.fillStyle = "rgba(0,0,0,.35)"; g.fillRect(-mw / 2, -L - 1, mw, 2);
-  g.restore();
-  // pivot bearing
-  gr = g.createLinearGradient(0, pivY - 12, 0, pivY + 10); gr.addColorStop(0, "#3a4049"); gr.addColorStop(1, "#191c21");
-  g.fillStyle = gr; rr(g, pivX - 16, pivY - 7, 32, 13, 3); g.fill();
-  gr = g.createRadialGradient(pivX - 3, pivY - 3, 1, pivX, pivY, 9);
-  gr.addColorStop(0, "#f3f5f8"); gr.addColorStop(.6, "#8c949f"); gr.addColorStop(1, "#3a4049");
-  g.fillStyle = gr; g.beginPath(); g.arc(pivX, pivY, 8, 0, Math.PI * 2); g.fill();
-  g.fillStyle = "#14171b"; g.beginPath(); g.arc(pivX, pivY, 3, 0, Math.PI * 2); g.fill();
-  // gauge needle
-  g.save(); g.strokeStyle = band; g.lineWidth = 2; g.shadowColor = band; g.shadowBlur = 6;
-  const na = -Math.PI / 2 + Math.max(-32, Math.min(32, th * DEG)) / DEG;
-  g.beginPath(); g.moveTo(pivX + Math.cos(na) * (gR - 8), pivY + Math.sin(na) * (gR - 8)); g.lineTo(pivX + Math.cos(na) * (gR + 12), pivY + Math.sin(na) * (gR + 12)); g.stroke();
-  g.restore();
-
+  // pivot boss over the shaft root
+  let pg = g.createRadialGradient(px - 0.01 * k, pivotY - 0.01 * k, 1, px, pivotY, 0.032 * k);
+  pg.addColorStop(0, "#f6f8fa"); pg.addColorStop(.55, "#9ba2ab"); pg.addColorStop(1, "#3c424a");
+  g.fillStyle = pg; g.beginPath(); g.arc(px, pivotY, 0.03 * k, 0, Math.PI * 2); g.fill();
+  g.strokeStyle = "rgba(0,0,0,.45)"; g.stroke();
+  g.fillStyle = "#1a1d21"; g.beginPath(); g.arc(px, pivotY, 0.009 * k, 0, Math.PI * 2); g.fill();
   // impact flash when the operator kicks the robot
   const age = performance.now() - kickAt;
   if (age < 450) {
-    const a = 1 - age / 450, hx = pivX + Math.sin(th) * L * .8, hy = pivY - Math.cos(th) * L * .8;
+    const a = 1 - age / 450, hx = px + Math.sin(th) * L * .8, hy = pivotY - Math.cos(th) * L * .8;
     g.save(); g.globalAlpha = a; g.strokeStyle = "#ffe08a"; g.lineWidth = 2.5;
     for (let i = 0; i < 7; i++) {
       const ang = (kickDir > 0 ? Math.PI : 0) + (i - 3) * .28, r0 = 12 + (1 - a) * 10, r1 = r0 + 14;
@@ -925,16 +1034,16 @@ function drawScene() {
     g.fillStyle = "#c3cad5"; g.font = "600 14px ui-sans-serif, system-ui"; g.fillText("connecting to the QNX target…", 18, 30);
     return;
   }
-  drawRobot(g, S.x, S.th, false, S.f);
+  drawRobot(g, S.x, S.th, false);
   // the twin is a translucent hologram drawn in front, so it stays visible when it overlaps the robot
   if (S.ghost.on) { g.save(); g.globalAlpha = .9; drawRobot(g, S.ghost.x, S.ghost.th, true, 0); g.restore(); }
-  hud(g, W);
+  if (!CELL_ONLY) hud(g, W);
   if (S.fallen) {
     g.save(); g.fillStyle = "rgba(60,0,8,.35)"; g.fillRect(0, 0, W, H);
     g.font = "800 34px ui-sans-serif, system-ui"; g.textAlign = "center"; g.fillStyle = "#ff4b59";
     g.shadowColor = "#ff4b59"; g.shadowBlur = 16; g.fillText("ROBOT DOWN", W / 2, H * .42);
     g.shadowBlur = 0; g.font = "600 13px ui-sans-serif, system-ui"; g.fillStyle = "#ffc2c7";
-    g.fillText("press reset robot", W / 2, H * .42 + 24); g.restore();
+    g.fillText("press reset", W / 2, H * .42 + 24); g.restore();
   }
   if (performance.now() - lastFrame > 1500) {
     g.fillStyle = "#ff4b59"; g.font = "700 13px ui-sans-serif, system-ui"; g.fillText("telemetry stalled", W - 140, H - 14);

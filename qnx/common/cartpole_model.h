@@ -24,7 +24,35 @@
 #define CP_SUB     4       /* RK4 substeps per period  */
 #define CP_NOISE   4.0f    /* floor vibration, rad/s^2 */
 #define CP_FALL    0.785398f /* 45 deg: robot has fallen */
-#define CP_FLOOR   1.5708f   /* 90 deg: pole lies on floor */
+/* Geometry of the cell, for where a fallen rod comes to rest (must match web/index.html).
+ * Upright, these limits are all beyond 90 deg, so they never touch the balancing dynamics. */
+#define CP_PIVOT_H 0.385f    /* pivot above the guide rail: wheel 0.065 x 1.15 + body 0.25 + housing 0.06 */
+#define CP_TIP_CAP 0.045f    /* half height of the end cap at the tip                                   */
+#define CP_STOP_X  2.725f    /* end-stop face: track 2.4 + half cart 0.295 + 0.03                       */
+#define CP_POST_H  0.25f     /* end-stop post top above the rail                                        */
+#define CP_BEAM_X  2.855f    /* end of the beam (and of the rail tray)                                  */
+
+/* Rest angle (magnitude, rad) of a rod falling towards `side` (+1 right, -1 left) with the cart at
+ * x: whichever it meets first, the rail tray under the tip or the top corner of the end-stop post. */
+static inline float cp_rest_angle(float x, float side)
+{
+    const float L = 2.0f * CP_L;
+    float rest = 3.1416f;
+    float th_tray = acosf(-(CP_PIVOT_H - CP_TIP_CAP) / L);         /* ~110 deg */
+    float tip = x + side * sinf(th_tray) * L;
+    if (fabsf(tip) <= CP_BEAM_X) {
+        rest = th_tray;
+    }
+    float dx = CP_STOP_X - side * x;                                  /* distance to that post */
+    float dy = CP_POST_H - CP_PIVOT_H;
+    if (dx > 0.0f && dx * dx + dy * dy <= L * L) {
+        float th_post = atan2f(dx, dy);
+        if (th_post < rest) {
+            rest = th_post;
+        }
+    }
+    return rest;
+}
 
 typedef struct {
     float x, xd, th, thd;
@@ -107,9 +135,10 @@ static inline void cp_step(cp_state_t *s, float f, cp_rng_t *rng)
     /* track end stops */
     if (s->x > CP_TRACK) { s->x = CP_TRACK; if (s->xd > 0) s->xd = 0; }
     if (s->x < -CP_TRACK) { s->x = -CP_TRACK; if (s->xd < 0) s->xd = 0; }
-    /* pole hits the floor */
-    if (s->th > CP_FLOOR) { s->th = CP_FLOOR; s->thd = 0; }
-    if (s->th < -CP_FLOOR) { s->th = -CP_FLOOR; s->thd = 0; }
+    /* a fallen rod comes to rest on the rail tray or on an end-stop post */
+    float lim_r = cp_rest_angle(s->x, 1.0f), lim_l = cp_rest_angle(s->x, -1.0f);
+    if (s->th > lim_r) { s->th = lim_r; s->thd = 0; }
+    if (s->th < -lim_l) { s->th = -lim_l; s->thd = 0; }
 }
 
 static inline int cp_fallen(const cp_state_t *s)

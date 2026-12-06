@@ -71,7 +71,7 @@ Full steps are in [`docs/SETUP.md`](docs/SETUP.md). The short version, inside WS
 
 ```bash
 host/wsl/pitstop.sh all        # qcc build, mkqnximage, boot QEMU, deploy, start the AI pit crew
-# open http://localhost:8080 in Windows
+# open http://localhost:8080 in Windows (http://localhost:8080/?cell shows only the robot cell, full window)
 python3 host/smoke_test.py     # 10 scenarios against the QNX target
 host/pitcrew/evaluate.sh 3     # repeatable AI evaluation -> docs/evidence/ai_eval.txt
 ```
@@ -109,11 +109,11 @@ qnx/                     everything that runs on QNX 8.0
   tools/hog.c            CPU storm generator
   common/                physics model shared by plant and ghost twin, protocol, telemetry layout
   Makefile               qcc build (x86_64 or aarch64le)
-web/index.html           dashboard, served by telemd
+web/index.html           dashboard, served by telemd; the robot cell is drawn procedurally at true scale (1 m on screen = 1 m in the physics)
 host/pitcrew/            AI pit crew: prompt, sandbox, qcc, deploy, goal checks, tests, evaluation
 host/sim/                offline controller design and validation (numpy): gains, scenarios, AI notes
 host/wsl/                setup / build / image / boot / deploy / benchmark / evidence scripts
-host/smoke_test.py       8-scenario end-to-end test through the dashboard API
+host/smoke_test.py       10-scenario end-to-end test through the dashboard API
 host/mock/               UI mock for dashboard development only (not QNX, never used as evidence)
 docs/                    results, evidence, setup, idea scorecard, plan
 ```

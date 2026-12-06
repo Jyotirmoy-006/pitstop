@@ -317,7 +317,7 @@ static void *live_thread(void *arg)
     uint32_t stalls = 0;
     float jp50 = 0, jp99 = 0, jp999 = 0, jmax_all = 0;
     uint64_t prev_stale = 0, prev_cut = 0, plant_stale = 0, plant_cut = 0;
-    int have_prev_plant = 0;
+    int have_prev_plant = 0, prev_safety = 1;
     static float fwin[LAT_WIN];
     float fpeak = 0;
     static uint16_t busy_win[LAT_WIN];
@@ -440,12 +440,16 @@ static void *live_thread(void *arg)
         }
 
         /* ---- actuator-side truth: what plantd saw since the last tick, while PitStop was in charge ---- */
-        if (have_prev_plant && st.stale_steps >= prev_stale && st.cut_steps >= prev_cut && safety) {
+        /* the delta covers the steps since the previous tick, so it belongs to the PREVIOUS tick's
+         * mode: steps taken while the safety net was off (naive restart, operator test) are not
+         * PitStop's, even if the net was switched back on in between */
+        if (have_prev_plant && st.stale_steps >= prev_stale && st.cut_steps >= prev_cut && prev_safety) {
             plant_stale += st.stale_steps - prev_stale;
             plant_cut += st.cut_steps - prev_cut;
         }
         prev_stale = st.stale_steps;
         prev_cut = st.cut_steps;
+        prev_safety = safety;
         have_prev_plant = 1;
 
         if (isfinite(u)) {

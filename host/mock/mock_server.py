@@ -39,7 +39,7 @@ def step(s, f):
     s = [a + DT * b for a, b in zip(s, d)]
     s[3] += 4.0 * DT * random.gauss(0, 1)
     s[0] = max(-2.4, min(2.4, s[0]))
-    s[2] = max(-1.5708, min(1.5708, s[2]))
+    s[2] = max(-1.93, min(1.93, s[2]))   # rod rests on the rail tray (cartpole_model.h CP_FLOOR)
     return s
 
 

@@ -54,6 +54,8 @@ Wrong claims were corrected. The bugs and gaps found were fixed and re-verified 
 3. **Latency histogram saturated at 400 µs**, which hid how bad a long-running VM was. It now runs up to 1 ms.
 4. **The sandbox** allowed the function-scope escape described above.
 5. **The "gentle" goal** used under-sampled peaks.
+6. **Actuator counts were attributed to the wrong mode.** The stale and motor-cut steps that `plantd` reports since the previous tick were credited to the safety mode of the current tick. Steps from a naive restart (safety net off) could be counted against PitStop if the net was switched back on in between. They are now attributed to the previous tick's mode.
+7. **A fallen rod stopped at a fixed 90°**, lying inside the rail. It now comes to rest where the cell geometry puts it: on the rail tray (about 110°) or on the top corner of an end-stop post (`cp_rest_angle` in `qnx/common/cartpole_model.h`). Upright, these limits are all beyond 90°, so the balancing dynamics are unchanged.
 
 ## 4. Known limitations (not fixed; stated plainly)
 

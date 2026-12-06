@@ -320,6 +320,10 @@ static int handle_request(client_t *c)
     }
     char method[8] = "", path[128] = "";
     sscanf(c->rbuf, "%7s %127s", method, path);
+    char *query = strchr(path, '?');      /* route on the path only: "/?cell" serves "/" */
+    if (query) {
+        *query = '\0';
+    }
     size_t hlen = (size_t)(end + 4 - c->rbuf);
 
     if (strcmp(method, "GET") == 0) {
