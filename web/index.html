@@ -5,189 +5,320 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>PitStop · live controller swap on QNX 8.0</title>
 <style>
+  /* ------------------------------------------------------------------ theme
+     Industrial control panel. All textures are procedural (CSS, inline SVG, canvas): the page is
+     served by telemd on the QNX target as one file, with no internet access. */
   :root {
-    --bg: #0b0e14; --panel: #121722; --line: #222a3a; --text: #e6e9ef; --dim: #8a93a6;
-    --green: #3ddc84; --amber: #ffb020; --red: #ff4d5e; --cyan: #34d3ff; --violet: #a78bfa;
+    --bg: #0a0d11; --plate: #171c23; --plate2: #12161c; --edge: #2a323d; --edge2: #0a0d11;
+    --text: #e8ebf0; --dim: #8b94a3; --faint: #5d6675;
+    --green: #39e07f; --amber: #ffb21f; --red: #ff4b59; --cyan: #33d6ff; --violet: #a98bff;
+    --tape: #f2c200;
+    --screw: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12'%3E%3Cdefs%3E%3CradialGradient id='g' cx='.35' cy='.3' r='.8'%3E%3Cstop offset='0' stop-color='%23d4d9e0'/%3E%3Cstop offset='.55' stop-color='%237c8592'/%3E%3Cstop offset='1' stop-color='%23353b45'/%3E%3C/radialGradient%3E%3C/defs%3E%3Ccircle cx='6' cy='6' r='5' fill='url(%23g)' stroke='%23090b0e' stroke-width='.8'/%3E%3Cpath d='M2.6 4.4 L9.4 7.6' stroke='%23262b33' stroke-width='1.3' stroke-linecap='round'/%3E%3C/svg%3E");
   }
   * { box-sizing: border-box; }
-  body { margin: 0; background: var(--bg); color: var(--text);
-         font: 14px/1.4 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
-  header { display: flex; align-items: center; gap: 16px; padding: 12px 20px; border-bottom: 1px solid var(--line); }
-  header h1 { font-size: 18px; margin: 0; letter-spacing: .3px; }
-  header .sub { color: var(--dim); }
-  .badge { margin-left: auto; font: 12px ui-monospace, Consolas, monospace; color: var(--dim);
-           border: 1px solid var(--line); padding: 4px 10px; border-radius: 999px; }
-  .badge b { color: var(--green); }
-  .badge.off b { color: var(--red); }
-  main { display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: 14px; padding: 14px 20px; }
-  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; }
-  .panel h2 { font-size: 11px; text-transform: uppercase; letter-spacing: 1.2px; color: var(--dim); margin: 0 0 8px; }
-  canvas { width: 100%; display: block; }
-  #scene { height: 330px; }
-  #chart { height: 150px; margin-top: 8px; }
-  .roles { display: grid; gap: 8px; }
-  .role { border: 1px solid var(--line); border-left-width: 4px; border-radius: 8px; padding: 8px 10px; }
-  .role .k { font-size: 11px; text-transform: uppercase; letter-spacing: 1px; color: var(--dim); }
-  .role .v { font-size: 17px; font-weight: 600; margin-top: 2px; }
-  .role .m { font: 12px ui-monospace, Consolas, monospace; color: var(--dim); margin-top: 2px; }
-  .role.active { border-left-color: var(--green); }
-  .role.standby { border-left-color: var(--violet); }
-  .role.cand { border-left-color: var(--amber); }
-  .role.empty .v { color: var(--dim); font-weight: 400; }
-  .pipe { display: flex; gap: 4px; margin-top: 4px; }
-  .step { flex: 1; text-align: center; font-size: 11px; padding: 6px 2px; border-radius: 6px;
-          background: #0e131c; color: var(--dim); border: 1px solid var(--line); position: relative; overflow: hidden; }
-  .step .fill { position: absolute; left: 0; top: 0; bottom: 0; background: rgba(255,176,32,.25); width: 0; }
-  .step span { position: relative; }
-  .step.done { color: var(--green); border-color: rgba(61,220,132,.4); }
-  .step.now { color: var(--amber); border-color: var(--amber); }
-  .step.fail { color: var(--red); border-color: var(--red); }
+  html, body { margin: 0; }
+  body {
+    color: var(--text); font: 14px/1.4 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    background:
+      radial-gradient(ellipse at 50% -20%, rgba(51,214,255,.06), transparent 60%),
+      repeating-linear-gradient(90deg, rgba(255,255,255,.012) 0 1px, transparent 1px 4px),
+      var(--bg);
+    min-height: 100vh;
+  }
+  .mono { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; }
+
+  /* metal plate with four corner screws */
+  .plate {
+    position: relative; border-radius: 10px; padding: 13px 18px 11px;
+    border: 1px solid var(--edge);
+    background:
+      var(--screw) left 6px top 6px / 12px no-repeat,
+      var(--screw) right 6px top 6px / 12px no-repeat,
+      var(--screw) left 6px bottom 6px / 12px no-repeat,
+      var(--screw) right 6px bottom 6px / 12px no-repeat,
+      repeating-linear-gradient(90deg, rgba(255,255,255,.014) 0 1px, transparent 1px 3px),
+      linear-gradient(180deg, #1b2129, #13181e);
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.06), inset 0 -1px 0 rgba(0,0,0,.6), 0 8px 22px rgba(0,0,0,.45);
+  }
+  /* engraved label with a strip of hazard tape */
+  .plate > h2, .label {
+    margin: 0 0 10px 14px; font: 700 11px/1 ui-sans-serif, system-ui, sans-serif; letter-spacing: 1.6px;
+    text-transform: uppercase; color: #9aa3b2; text-shadow: 0 1px 0 rgba(0,0,0,.8);
+    display: flex; align-items: center; gap: 8px;
+  }
+  .plate > h2::before {
+    content: ""; width: 16px; height: 7px; border-radius: 1px; flex: none;
+    background: repeating-linear-gradient(135deg, var(--tape) 0 3px, #15181c 3px 6px);
+    box-shadow: 0 0 0 1px rgba(0,0,0,.6);
+  }
+  .plate > h2 .sub { color: var(--faint); letter-spacing: .4px; text-transform: none; font-weight: 500; }
+
+  /* LEDs */
+  .led { width: 9px; height: 9px; border-radius: 50%; flex: none; display: inline-block;
+         background: radial-gradient(circle at 35% 30%, #6b7280, #2b3038); box-shadow: inset 0 0 0 1px rgba(0,0,0,.6); }
+  .led.g { background: radial-gradient(circle at 35% 30%, #c8ffdf, var(--green) 45%, #0f6b37); box-shadow: 0 0 8px var(--green); }
+  .led.a { background: radial-gradient(circle at 35% 30%, #fff0c6, var(--amber) 45%, #7a4f00); box-shadow: 0 0 8px var(--amber); }
+  .led.r { background: radial-gradient(circle at 35% 30%, #ffd0d4, var(--red) 45%, #7a0f19); box-shadow: 0 0 8px var(--red); }
+  .led.c { background: radial-gradient(circle at 35% 30%, #d4f6ff, var(--cyan) 45%, #0b5a70); box-shadow: 0 0 8px var(--cyan); }
+  .led.v { background: radial-gradient(circle at 35% 30%, #ece4ff, var(--violet) 45%, #3d2a80); box-shadow: 0 0 8px var(--violet); }
+  .led.blink { animation: blink 1s steps(2, start) infinite; }
+  @keyframes blink { to { opacity: .25; } }
+
+  /* ------------------------------------------------------------------ top bar */
+  .topbar { display: flex; align-items: center; gap: 18px; margin: 10px 16px 0; padding: 8px 22px; }
+  .brand { display: flex; align-items: center; gap: 10px; }
+  .brand h1 { margin: 0; font-size: 20px; letter-spacing: .5px; }
+  .brand .tag { color: var(--dim); font-size: 13px; }
+  .status { margin-left: auto; display: flex; gap: 8px; flex-wrap: wrap; }
+  .lamp { display: flex; align-items: center; gap: 7px; padding: 5px 10px; border-radius: 6px;
+          background: #0d1116; border: 1px solid #262d37; box-shadow: inset 0 1px 2px rgba(0,0,0,.6);
+          font: 600 11.5px ui-monospace, Consolas, monospace; color: #c3cad5; white-space: nowrap; }
+  .lamp b { color: var(--text); font-weight: 700; }
+
+  /* ------------------------------------------------------------------ layout */
+  main { display: grid; grid-template-columns: minmax(0, 1fr) 470px; gap: 12px; padding: 12px 16px 14px; }
+  .rackcol { display: grid; gap: 12px; align-content: start; }
+  .deck { grid-column: 1 / -1; }
+  .bottom { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: 12px; }
+  @media (max-width: 1250px) { main, .bottom { grid-template-columns: 1fr; } }
+
+  /* ------------------------------------------------------------------ robot cell */
+  .stage { padding-bottom: 12px; }
+  .cell { position: relative; border-radius: 7px; overflow: hidden; border: 1px solid #07090c;
+          box-shadow: inset 0 0 0 1px rgba(255,255,255,.03), inset 0 10px 30px rgba(0,0,0,.6); }
+  #scene { width: 100%; height: 440px; display: block; }
+  #banner { position: absolute; left: 50%; top: 16px; transform: translate(-50%, -12px); opacity: 0;
+            padding: 9px 18px 9px 14px; border-radius: 8px; display: flex; align-items: center; gap: 10px;
+            font: 700 15px ui-sans-serif, system-ui, sans-serif; letter-spacing: .3px; max-width: 80%;
+            background: rgba(10,13,17,.88); border: 1px solid #2a323d; backdrop-filter: blur(3px);
+            box-shadow: 0 8px 24px rgba(0,0,0,.5); transition: opacity .25s, transform .25s; pointer-events: none; }
+  #banner.show { opacity: 1; transform: translate(-50%, 0); }
+  #banner.l1 { border-color: rgba(57,224,127,.6); } #banner.l1 .bt { color: var(--green); }
+  #banner.l2 { border-color: rgba(255,178,31,.6); } #banner.l2 .bt { color: var(--amber); }
+  #banner.l3 { border-color: rgba(255,75,89,.7); }  #banner.l3 .bt { color: var(--red); }
+  #banner .bm { font-weight: 500; font-size: 13px; color: #c9d0da; }
+  .chartwrap { margin-top: 8px; border-radius: 6px; background: #0c1015; border: 1px solid #222a34;
+               box-shadow: inset 0 1px 3px rgba(0,0,0,.7); }
+  #chart { width: 100%; height: 54px; display: block; }
+
+  /* ------------------------------------------------------------------ controller rack */
+  .module { position: relative; display: grid; grid-template-columns: 14px 1fr auto; align-items: center; gap: 10px;
+            margin-bottom: 6px; padding: 6px 30px 6px 26px; border-radius: 6px; height: 64px;   /* fixed: no layout jump */
+            border: 1px solid #08090c;
+            background:
+              var(--screw) left 6px center / 10px no-repeat,
+              var(--screw) right 6px center / 10px no-repeat,
+              linear-gradient(180deg, #232a33, #1a1f26);
+            box-shadow: inset 0 1px 0 rgba(255,255,255,.07), 0 2px 0 #07090b; }
+  .module .slot { font: 700 10px ui-sans-serif, system-ui, sans-serif; letter-spacing: 1.4px; text-transform: uppercase; color: var(--dim); }
+  .module .name { font-size: 16px; font-weight: 700; margin-top: 1px; }
+  .module .meta { font: 11.5px ui-monospace, Consolas, monospace; color: var(--dim); margin-top: 2px; }
+  .module .bay { font: 700 10px ui-monospace, Consolas, monospace; color: #4c5563; writing-mode: vertical-rl; letter-spacing: 1px; }
+  .module.empty .name { color: var(--faint); font-weight: 500; font-size: 14px; }
+
+  /* pipeline as wired nodes */
+  .wired { display: flex; align-items: center; margin-top: 10px; }
+  .node { position: relative; flex: none; display: flex; align-items: center; gap: 6px; padding: 6px 9px; border-radius: 6px;
+          font: 600 11px ui-sans-serif, system-ui, sans-serif; color: var(--dim); overflow: hidden;
+          background: #0e1217; border: 1px solid #2a313b; box-shadow: inset 0 1px 2px rgba(0,0,0,.6); }
+  .node .fill { position: absolute; left: 0; top: 0; bottom: 0; width: 0; background: rgba(255,178,31,.16); }
+  .node span, .node .led { position: relative; }
+  .node.now { color: var(--amber); border-color: rgba(255,178,31,.7); }
+  .node.done { color: var(--green); border-color: rgba(57,224,127,.45); }
+  .wire { flex: 1; height: 4px; min-width: 10px; border-radius: 2px; margin: 0 -1px;
+          background: linear-gradient(180deg, #3a414c, #1c2026); box-shadow: 0 1px 0 rgba(0,0,0,.6); }
+  .wire.live { background: repeating-linear-gradient(90deg, var(--green) 0 8px, #1e6b40 8px 16px);
+               background-size: 32px 4px; animation: flow .6s linear infinite; box-shadow: 0 0 6px rgba(57,224,127,.5); }
+  .wire.hot { background: repeating-linear-gradient(90deg, var(--amber) 0 8px, #6b4a0c 8px 16px);
+              background-size: 32px 4px; animation: flow .6s linear infinite; }
+  @keyframes flow { to { background-position: 32px 0; } }
+
+  /* evidence gauges */
   .stats { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-  .stat { background: #0e131c; border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }
-  .stat .n { font: 600 20px ui-monospace, Consolas, monospace; }
-  .stat .l { font-size: 11px; color: var(--dim); }
-  .stat.good .n { color: var(--green); } .stat.bad .n { color: var(--red); }
-  .stat.warn .n { color: var(--amber); }
-  #lat { height: 60px; margin-top: 8px; }
-  .controls { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 14px; }
-  .group { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
-  .group .gl { font-size: 11px; color: var(--dim); text-transform: uppercase; letter-spacing: 1px; margin-right: 4px; }
-  button { background: #18202e; color: var(--text); border: 1px solid #2b3548; border-radius: 7px;
-           padding: 7px 11px; font: inherit; cursor: pointer; }
-  button:hover { border-color: var(--cyan); }
-  button.good { border-color: rgba(61,220,132,.5); }
-  button.bad { border-color: rgba(255,77,94,.5); }
-  button.warn { border-color: rgba(255,176,32,.5); }
-  button.on { background: #3a1820; border-color: var(--red); }
-  #crew { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: 14px; }
-  #crew .row { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 8px; }
-  #crew input { flex: 1; min-width: 200px; background: #0e131c; color: var(--text); border: 1px solid #2b3548;
-                border-radius: 7px; padding: 7px 10px; font: inherit; }
-  #crew input:focus { outline: none; border-color: var(--violet); }
-  .chip { display: inline-block; font: 600 11px ui-monospace, Consolas, monospace; text-transform: uppercase;
-          letter-spacing: 1px; padding: 3px 8px; border-radius: 999px; background: #1a2130; color: var(--dim); }
-  .chip.thinking { background: rgba(167,139,250,.18); color: var(--violet); }
-  .chip.compiling, .chip.deploying, .chip.retrying, .chip.starting { background: rgba(255,176,32,.15); color: var(--amber); }
-  .chip.measuring { background: rgba(52,211,255,.15); color: var(--cyan); }
-  .chip.done { background: rgba(61,220,132,.15); color: var(--green); }
-  .chip.failed, .chip.offline { background: rgba(255,77,94,.15); color: var(--red); }
-  #ai-meta { font: 12px ui-monospace, Consolas, monospace; color: var(--dim); margin-top: 6px; }
-  #ai-msg { margin-top: 6px; min-height: 2.6em; }
-  #ai-res { margin-top: 6px; color: var(--green); font-weight: 600; min-height: 1.4em; }
-  #ai-steps { display: flex; gap: 4px; margin-top: 8px; }
-  #ai-steps div { flex: 1; text-align: center; font-size: 10.5px; padding: 5px 2px; border-radius: 6px;
-                  background: #0e131c; color: var(--dim); border: 1px solid var(--line); }
-  #ai-steps div.now { color: var(--amber); border-color: var(--amber); }
-  #ai-steps div.done { color: var(--green); border-color: rgba(61,220,132,.4); }
-  #ai-code { margin: 0; height: 230px; overflow: auto; background: #0a0d13; border: 1px solid var(--line);
-             border-radius: 8px; padding: 10px; font: 12.5px/1.45 ui-monospace, Consolas, monospace; color: #cfd6e4;
-             white-space: pre; }
-  .codehdr { font-size: 11px; color: var(--dim); margin-bottom: 6px; }
-  #log { grid-column: 1 / -1; height: 190px; overflow-y: auto; font: 12.5px ui-monospace, Consolas, monospace; }
-  #log div { padding: 2px 0; border-bottom: 1px dashed #1a2130; }
-  #log .t { color: var(--dim); display: inline-block; width: 80px; }
+  .stat { padding: 6px 10px; border-radius: 6px; background: #0d1116; border: 1px solid #232a34;
+          box-shadow: inset 0 1px 3px rgba(0,0,0,.7); }
+  .stat .n { font: 700 20px/1.1 ui-monospace, Consolas, monospace; }
+  .stat .l { font-size: 11px; color: var(--dim); margin-top: 2px; }
+  .stat.good .n { color: var(--green); text-shadow: 0 0 10px rgba(57,224,127,.25); }
+  .stat.warn .n { color: var(--amber); } .stat.bad .n { color: var(--red); }
+  #lat { width: 100%; height: 40px; display: block; margin-top: 8px; }
+
+  /* ------------------------------------------------------------------ control deck */
+  .deckrow { display: flex; flex-wrap: wrap; gap: 9px; }
+  .bay2 { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 7px 9px; border-radius: 7px;
+          background: #0f1318; border: 1px solid #252c36; box-shadow: inset 0 1px 3px rgba(0,0,0,.6); }
+  .bay2 .label { margin: 0 6px 0 0; }
+  .bay2 .label .num { display: inline-grid; place-items: center; width: 17px; height: 17px; border-radius: 50%;
+                      background: var(--tape); color: #111; font-size: 10.5px; letter-spacing: 0; text-shadow: none; }
+  button.key { position: relative; display: inline-flex; align-items: center; gap: 7px; cursor: pointer;
+               padding: 7px 10px 7px 9px; border-radius: 6px; font: 600 12.5px ui-sans-serif, system-ui, sans-serif; color: var(--text);
+               background: linear-gradient(180deg, #2e3640, #1f252d); border: 1px solid #3a4350; border-bottom-color: #14181d;
+               box-shadow: 0 2px 0 #07090b, inset 0 1px 0 rgba(255,255,255,.09); transition: transform .05s, box-shadow .05s; }
+  button.key:hover { border-color: #56627a; }
+  button.key:active { transform: translateY(2px); box-shadow: 0 0 0 #07090b, inset 0 1px 0 rgba(255,255,255,.05); }
+  button.key::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: #39424d; box-shadow: inset 0 0 0 1px rgba(0,0,0,.5); }
+  button.key.good::before { background: var(--green); box-shadow: 0 0 6px var(--green); }
+  button.key.bad::before  { background: var(--red);   box-shadow: 0 0 6px var(--red); }
+  button.key.warn::before { background: var(--amber); box-shadow: 0 0 6px var(--amber); }
+  button.key.info::before { background: var(--cyan);  box-shadow: 0 0 6px var(--cyan); }
+  button.key.on { background: linear-gradient(180deg, #4a1c23, #2c1216); border-color: var(--red); }
+  button.key.ai::before { background: var(--violet); box-shadow: 0 0 6px var(--violet); }
+  button.key.ai-preset { padding: 6px 9px 6px 8px; font-size: 12px; }
+
+  /* ------------------------------------------------------------------ AI pit crew */
+  #crew { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); gap: 14px; }
+  #crew > h2 { grid-column: 1 / -1; margin-bottom: 0; }
+  .row { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 7px; }
+  #ai-goal { flex: 1; min-width: 180px; background: #0b0e12; color: var(--text); border: 1px solid #2d3540; border-radius: 6px;
+             padding: 8px 11px; font: inherit; box-shadow: inset 0 1px 3px rgba(0,0,0,.7); }
+  #ai-goal:focus { outline: none; border-color: var(--violet); }
+  .chip { display: inline-flex; align-items: center; gap: 7px; font: 700 11px ui-monospace, Consolas, monospace;
+          text-transform: uppercase; letter-spacing: 1px; padding: 4px 9px; border-radius: 999px;
+          background: #12161c; color: var(--dim); border: 1px solid #2a313b; }
+  .chip.thinking, .chip.sandbox { color: var(--violet); border-color: rgba(169,139,255,.5); }
+  .chip.compiling, .chip.deploying, .chip.retrying, .chip.starting { color: var(--amber); border-color: rgba(255,178,31,.5); }
+  .chip.measuring { color: var(--cyan); border-color: rgba(51,214,255,.5); }
+  .chip.done { color: var(--green); border-color: rgba(57,224,127,.5); }
+  .chip.failed, .chip.offline { color: var(--red); border-color: rgba(255,75,89,.5); }
+  #ai-att { color: var(--dim); font-size: 12.5px; margin-left: 6px; }
+  #ai-msg { margin-top: 6px; min-height: 2.6em; color: #d5dbe4; }
+  #ai-res { margin-top: 4px; color: var(--green); font-weight: 700; min-height: 1.4em; }
+  #ai-meta { font: 11.5px ui-monospace, Consolas, monospace; color: var(--faint); margin-top: 6px; }
+  .term { margin: 0; overflow: auto; border-radius: 7px; padding: 10px 12px; color: #d3dbe6;
+          font: 12.5px/1.5 ui-monospace, "Cascadia Mono", Consolas, monospace;
+          background: repeating-linear-gradient(180deg, rgba(255,255,255,.018) 0 1px, transparent 1px 3px), #07090c;
+          border: 1px solid #1f262f; box-shadow: inset 0 2px 10px rgba(0,0,0,.8); }
+  #ai-code { height: 214px; white-space: pre; }
+  .termhdr { display: flex; align-items: center; gap: 7px; font-size: 11px; color: var(--dim); margin-bottom: 6px; }
+
+  /* ------------------------------------------------------------------ flight recorder */
+  #log { height: 248px; }
+  #log div { padding: 2px 0; border-bottom: 1px dashed #161c24; white-space: normal; }
+  #log .t { color: var(--faint); display: inline-block; width: 74px; }
   #log .l1 { color: var(--green); } #log .l2 { color: var(--amber); } #log .l3 { color: var(--red); }
-  .src { font-size: 12px; color: var(--dim); }
-  .src b { color: var(--text); }
-  @media (max-width: 1000px) { main { grid-template-columns: 1fr; } }
 </style>
 </head>
 <body>
-<header>
-  <h1>PitStop</h1>
-  <div class="sub">change the controller of a running robot, without missing a 1 ms deadline</div>
-  <div class="badge" id="badge">connecting…</div>
+
+<header class="plate topbar">
+  <div class="brand">
+    <svg width="30" height="30" viewBox="0 0 32 32" aria-hidden="true">
+      <defs><linearGradient id="gm" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#e2e6ec"/><stop offset="1" stop-color="#6d7684"/></linearGradient></defs>
+      <path fill="url(#gm)" d="M14 2h4l.7 3.6 2.6 1.1 3-2.1 2.8 2.8-2.1 3 1.1 2.6L30 14v4l-3.6.7-1.1 2.6 2.1 3-2.8 2.8-3-2.1-2.6 1.1L18 30h-4l-.7-3.6-2.6-1.1-3 2.1-2.8-2.8 2.1-3-1.1-2.6L2 18v-4l3.6-.7 1.1-2.6-2.1-3 2.8-2.8 3 2.1 2.6-1.1z"/>
+      <circle cx="16" cy="16" r="5" fill="#13181e" stroke="#0a0d11"/>
+      <circle cx="16" cy="16" r="2" fill="#39e07f"/>
+    </svg>
+    <h1>PitStop</h1>
+    <span class="tag">change the controller of a running robot without missing a 1 ms deadline</span>
+  </div>
+  <div class="status">
+    <span class="lamp"><i class="led" id="lamp-link"></i><span id="lamp-link-t">QNX 8.0 · connecting</span></span>
+    <span class="lamp"><i class="led" id="lamp-loop"></i>1 kHz loop · <b id="lamp-tick">–</b></span>
+    <span class="lamp"><i class="led" id="lamp-ctl"></i>in control · <b id="lamp-ctl-t">–</b></span>
+    <span class="lamp"><i class="led" id="lamp-ai"></i>AI pit crew · <b id="lamp-ai-t">–</b></span>
+  </div>
 </header>
 
 <main>
-  <section class="panel">
-    <h2>Robot <span class="src" id="src"></span></h2>
-    <canvas id="scene"></canvas>
-    <canvas id="chart"></canvas>
+  <section class="plate stage">
+    <h2>Robot cell <span class="sub">balancing robot PS-1 · simulated plant, physics at 1 kHz on QNX</span></h2>
+    <div class="cell">
+      <canvas id="scene"></canvas>
+      <div id="banner"><i class="led" id="banner-led"></i><span class="bt" id="banner-t"></span><span class="bm" id="banner-m"></span></div>
+    </div>
+    <div class="chartwrap"><canvas id="chart"></canvas></div>
   </section>
 
-  <aside style="display:grid; gap:14px; align-content:start">
-    <section class="panel">
-      <h2>Controllers</h2>
-      <div class="roles">
-        <div class="role active" id="r-act"><div class="k">Active · drives the motor</div><div class="v">–</div><div class="m"></div></div>
-        <div class="role standby" id="r-sb"><div class="k">Warm standby · rollback target</div><div class="v">–</div><div class="m"></div></div>
-        <div class="role cand" id="r-cand"><div class="k">Candidate · on probation</div><div class="v">–</div><div class="m"></div></div>
-      </div>
-      <div class="pipe" id="pipe">
-        <div class="step" data-ph="1"><div class="fill"></div><span>start-up</span></div>
-        <div class="step" data-ph="2"><div class="fill"></div><span>ghost lap</span></div>
-        <div class="step" data-ph="3"><div class="fill"></div><span>sync</span></div>
-        <div class="step" data-ph="4"><div class="fill"></div><span>watch</span></div>
+  <aside class="rackcol">
+    <section class="plate">
+      <h2>Controller rack</h2>
+      <div class="module" id="r-act"><i class="led"></i><div><div class="slot">Active · drives the motor</div><div class="name">–</div><div class="meta"></div></div><div class="bay">BAY 1</div></div>
+      <div class="module" id="r-sb"><i class="led"></i><div><div class="slot">Warm standby · rollback target</div><div class="name">–</div><div class="meta"></div></div><div class="bay">BAY 2</div></div>
+      <div class="module" id="r-cand"><i class="led"></i><div><div class="slot">Candidate · on probation</div><div class="name">–</div><div class="meta"></div></div><div class="bay">BAY 3</div></div>
+      <div class="wired" id="pipe">
+        <div class="node" data-ph="1"><b class="fill"></b><i class="led"></i><span>start-up</span></div><div class="wire"></div>
+        <div class="node" data-ph="2"><b class="fill"></b><i class="led"></i><span>ghost lap</span></div><div class="wire"></div>
+        <div class="node" data-ph="3"><b class="fill"></b><i class="led"></i><span>sync</span></div><div class="wire"></div>
+        <div class="node" data-ph="4"><b class="fill"></b><i class="led"></i><span>watch</span></div>
       </div>
     </section>
 
-    <section class="panel">
-      <h2>Real-time evidence (last 1000 ticks)</h2>
+    <section class="plate">
+      <h2>Real-time evidence <span class="sub">measured on the QNX target</span></h2>
       <div class="stats">
-        <div class="stat" id="s-jit"><div class="n">–</div><div class="l" id="s-jit-l">timer jitter p99 since start, µs</div></div>
-        <div class="stat" id="s-p99"><div class="n">–</div><div class="l">controller MsgSend p99, µs</div></div>
-        <div class="stat" id="s-miss"><div class="n">–</div><div class="l">late answers, covered in the same tick</div></div>
         <div class="stat" id="s-unc"><div class="n">–</div><div class="l">ticks without control under PitStop</div></div>
-        <div class="stat" id="s-hist"><div class="n">–</div><div class="l">promoted · rejected · rolled back</div></div>
+        <div class="stat" id="s-miss"><div class="n">–</div><div class="l">late answers, covered in the same tick</div></div>
+        <div class="stat" id="s-p99"><div class="n">–</div><div class="l">controller MsgSend p99, µs (budget 300)</div></div>
+        <div class="stat" id="s-jit"><div class="n">–</div><div class="l" id="s-jit-l">timer jitter p99, µs</div></div>
+        <div class="stat" id="s-hist" style="grid-column: 1 / -1"><div class="n">–</div><div class="l">promoted · rejected · rolled back · failovers</div></div>
       </div>
       <canvas id="lat"></canvas>
     </section>
   </aside>
 
-  <section class="panel controls">
-    <div class="group"><span class="gl">Upgrade</span>
-      <button class="good" data-cmd="deploy balance_v1">deploy v1.0</button>
-      <button class="good" data-cmd="deploy balance_v2">deploy v2.0</button>
-    </div>
-    <div class="group"><span class="gl">Bad releases</span>
-      <button class="bad" data-cmd="deploy v3_crash">v3 crash</button>
-      <button class="bad" data-cmd="deploy v3_slow">v3 slow</button>
-      <button class="bad" data-cmd="deploy v3_signflip">v3 sign-flip</button>
-      <button class="bad" data-cmd="deploy v3_timebomb">v3 time-bomb</button>
-    </div>
-    <div class="group"><span class="gl">Baseline</span>
-      <button class="warn" data-cmd="naive balance_v2">naive restart → v2</button>
-    </div>
-    <div class="group"><span class="gl">Chaos</span>
-      <button class="bad" data-cmd="kill active">kill -9 active</button>
-      <button id="btn-load" data-toggle="load">CPU storm</button>
-      <button data-cmd="kick -0.8">◀ kick</button>
-      <button data-cmd="kick 0.8">kick ▶</button>
-      <button id="btn-wind" data-toggle="wind">side wind</button>
-      <button data-cmd="reset">reset robot</button>
+  <section class="plate deck">
+    <h2>Control deck <span class="sub">follow the numbers for the demo</span></h2>
+    <div class="deckrow">
+      <div class="bay2"><span class="label"><span class="num">1</span>Upgrade</span>
+        <button class="key good" data-cmd="deploy balance_v1">deploy v1.0</button>
+        <button class="key good" data-cmd="deploy balance_v2">deploy v2.0</button>
+      </div>
+      <div class="bay2"><span class="label"><span class="num">2</span>Bad releases</span>
+        <button class="key bad" data-cmd="deploy v3_signflip">v3 sign-flip</button>
+        <button class="key bad" data-cmd="deploy v3_crash">v3 crash</button>
+        <button class="key bad" data-cmd="deploy v3_slow">v3 slow</button>
+        <button class="key bad" data-cmd="deploy v3_timebomb">v3 time-bomb</button>
+      </div>
+      <div class="bay2"><span class="label"><span class="num">3</span>Chaos</span>
+        <button class="key bad" data-cmd="kill active">kill -9 active</button>
+        <button class="key warn" id="btn-load">CPU storm</button>
+        <button class="key info" data-cmd="kick -0.8">◀ kick</button>
+        <button class="key info" data-cmd="kick 0.8">kick ▶</button>
+        <button class="key info" id="btn-wind">side wind</button>
+      </div>
+      <div class="bay2"><span class="label"><span class="num">4</span>Baseline</span>
+        <button class="key warn" data-cmd="naive balance_v2">naive restart → v2</button>
+        <button class="key" data-cmd="reset">reset robot</button>
+      </div>
     </div>
   </section>
 
-  <section class="panel" id="crew">
-    <div>
-      <h2>AI pit crew · a local model writes the next controller, QNX decides if it may drive</h2>
-      <div class="row">
-        <button class="ai-preset" data-goal="preset:centre">hold the centre in wind</button>
-        <button class="ai-preset" data-goal="preset:gentle">be gentler on the motor</button>
-        <button class="ai-preset" data-goal="preset:kicks">recover faster from kicks</button>
+  <div class="bottom">
+    <section class="plate" id="crew">
+      <h2>5 · AI pit crew <span class="sub">a local model writes the next controller, QNX decides if it may drive</span></h2>
+      <div>
+        <div class="row">
+          <button class="key ai ai-preset" data-goal="preset:centre">hold the centre in wind</button>
+          <button class="key ai ai-preset" data-goal="preset:gentle">gentler on the motor</button>
+          <button class="key ai ai-preset" data-goal="preset:kicks">recover faster from kicks</button>
+        </div>
+        <div class="row">
+          <input id="ai-goal" maxlength="190" placeholder="or describe a goal in plain words…">
+          <button class="key good" id="ai-send">send</button>
+        </div>
+        <div><span class="chip" id="ai-chip"><i class="led" id="ai-led"></i><span id="ai-chip-t">offline</span></span><span id="ai-att"></span></div>
+        <div class="wired" id="ai-steps">
+          <div class="node" data-s="thinking"><i class="led"></i><span>model</span></div><div class="wire"></div>
+          <div class="node" data-s="sandbox"><i class="led"></i><span>sandbox</span></div><div class="wire"></div>
+          <div class="node" data-s="compiling"><i class="led"></i><span>qcc</span></div><div class="wire"></div>
+          <div class="node" data-s="deploying"><i class="led"></i><span>ghost · swap</span></div><div class="wire"></div>
+          <div class="node" data-s="measuring"><i class="led"></i><span>measure</span></div>
+        </div>
+        <div id="ai-msg"></div>
+        <div id="ai-res"></div>
+        <div id="ai-meta"></div>
       </div>
-      <div class="row">
-        <input id="ai-goal" maxlength="190" placeholder="or describe a goal in plain words…">
-        <button id="ai-send" class="good">send to pit crew</button>
+      <div>
+        <div class="termhdr"><i class="led c"></i>model output · only the body of ai_compute() comes from the model</div>
+        <pre class="term" id="ai-code">// waiting for a goal</pre>
       </div>
-      <div><span class="chip" id="ai-chip">offline</span> <span id="ai-att"></span></div>
-      <div id="ai-steps">
-        <div data-s="thinking">model writes</div><div data-s="sandbox">sandbox</div>
-        <div data-s="compiling">qcc</div><div data-s="deploying">ghost lap · swap</div>
-        <div data-s="measuring">measure goal</div>
-      </div>
-      <div id="ai-msg"></div>
-      <div id="ai-res"></div>
-      <div id="ai-meta"></div>
-    </div>
-    <div>
-      <div class="codehdr" id="ai-codehdr">model output (only the body of ai_compute() comes from the model)</div>
-      <pre id="ai-code">// waiting for a goal</pre>
-    </div>
-  </section>
+    </section>
 
-  <section class="panel" id="log"></section>
+    <section class="plate">
+      <h2>Flight recorder <span class="sub">pitstopd event log, also in slog2</span></h2>
+      <div class="term" id="log"></div>
+    </section>
+  </div>
 </main>
 
 <script>
@@ -198,7 +329,9 @@ let S = null, lastFrame = 0, windOn = false;
 const HIST = 600;                         // 20 s at 30 fps
 const hist = { th: [], gth: [], lat: [] };
 const seenEv = new Set();
+let kickAt = -1e9, kickDir = 1;
 
+/* ------------------------------------------------------------------ commands */
 function send(cmd) {
   fetch("/api/cmd", { method: "POST", body: cmd }).then(async (r) => {
     if (!r.ok) addLog({ t: S ? S.t : 0, l: 2, m: `command "${cmd}" refused: ${(await r.text()).trim()}` });
@@ -208,7 +341,7 @@ document.querySelectorAll("button[data-cmd]").forEach((b) => b.onclick = () => s
 $("#btn-load").onclick = () => send(S && S.load ? "load off" : "load on");
 $("#btn-wind").onclick = () => { windOn = !windOn; send(windOn ? "wind 1.0" : "wind 0"); };
 
-/* ---------------- AI pit crew ---------------- */
+/* ------------------------------------------------------------------ AI pit crew */
 function sendGoal(g) {
   g = (g || "").trim();
   if (!g) return;
@@ -222,28 +355,38 @@ $("#ai-goal").addEventListener("keydown", (e) => { if (e.key === "Enter") $("#ai
 
 let aiCodeSeq = -1, aiState = "", aiSince = performance.now();
 const AI_ORDER = ["thinking", "sandbox", "compiling", "deploying", "measuring"];
+const AI_LED = { thinking: "v blink", sandbox: "v blink", compiling: "a blink", deploying: "a blink", measuring: "c blink",
+                 retrying: "a", starting: "a", done: "g", failed: "r", offline: "r", idle: "g" };
 function updateCrew(a) {
   if (!a) return;
   const offline = a.host < 0 || a.host > 6000;
   const st = offline ? "offline" : (a.st || "idle");
   if (st !== aiState) { aiState = st; aiSince = performance.now(); }
-  const chip = $("#ai-chip");
-  chip.className = "chip " + st;
-  chip.textContent = st;
+  $("#ai-chip").className = "chip " + st;
+  $("#ai-chip-t").textContent = st;
+  $("#ai-led").className = "led " + (AI_LED[st] || "");
+  $("#lamp-ai").className = "led " + (offline ? "r" : AI_LED[st] || "g");
+  $("#lamp-ai-t").textContent = offline ? "offline" : st;
   $("#ai-att").textContent = a.at > 0 ? `attempt ${a.at} of ${a.mx} · ${a.name}` : "";
   $("#ai-msg").textContent = offline
-    ? "Pit crew is not connected. On the host run: python3 host/pitcrew/pitcrew.py serve"
+    ? "Pit crew not connected. On the host run: host/wsl/pitstop.sh crew"
     : (a.msg || "");
   $("#ai-res").textContent = a.res || "";
-  const busy = ["thinking", "compiling", "deploying", "measuring"].includes(st);
-  $("#ai-meta").textContent = [a.model && `model ${a.model} (local, Ollama)`,
-    a.goal && `goal: ${a.goal}`, busy && `${((performance.now() - aiSince) / 1000).toFixed(0)} s in this step`,
-    a.q > 0 && `${a.q} goal(s) queued`].filter(Boolean).join("  ·  ");
+  const busy = ["thinking", "sandbox", "compiling", "deploying", "measuring"].includes(st);
+  $("#ai-meta").textContent = [a.model && `model ${a.model} · local (Ollama)`,
+    busy && `${((performance.now() - aiSince) / 1000).toFixed(0)} s in this step`,
+    a.q > 0 && `${a.q} queued`].filter(Boolean).join("  ·  ");
   const cur = AI_ORDER.indexOf(st);
-  document.querySelectorAll("#ai-steps div").forEach((d) => {
-    const i = AI_ORDER.indexOf(d.dataset.s);
-    d.classList.toggle("now", i === cur);
-    d.classList.toggle("done", st === "done" || (cur >= 0 && i < cur));
+  const nodes = [...document.querySelectorAll("#ai-steps .node")];
+  nodes.forEach((d, i) => {
+    const now = i === cur, done = st === "done" || (cur >= 0 && i < cur);
+    d.classList.toggle("now", now);
+    d.classList.toggle("done", done);
+    d.querySelector(".led").className = "led" + (now ? " a blink" : done ? " g" : "");
+  });
+  document.querySelectorAll("#ai-steps .wire").forEach((w, i) => {
+    w.classList.toggle("live", st === "done" || (cur >= 0 && i < cur - 1));
+    w.classList.toggle("hot", cur >= 0 && i === cur - 1);
   });
   if (a.cseq !== aiCodeSeq) {
     aiCodeSeq = a.cseq;
@@ -255,6 +398,7 @@ function updateCrew(a) {
   }
 }
 
+/* ------------------------------------------------------------------ log + banners */
 function addLog(e) {
   const d = document.createElement("div");
   d.innerHTML = `<span class="t">${e.t.toFixed(3)}s</span><span class="l${e.l}"></span>`;
@@ -265,15 +409,47 @@ function addLog(e) {
   log.scrollTop = log.scrollHeight;
 }
 
+const BANNERS = [
+  [/^PROMOTED (.+?) at tick (\d+)/, 1, (m) => ["PROMOTED", `${m[1]} took over at tick ${m[2]} · 0 ticks without control`]],
+  [/^REJECTED (.+?): (.+?)\. Robot never noticed/, 3, (m) => ["REJECTED", `${m[1]}: ${m[2]}. The robot never noticed.`]],
+  [/^ROLLBACK: (.+?) left the envelope/, 2, (m) => ["ROLLBACK", `${m[1]} left the ±6° envelope · previous version back in the same tick`]],
+  [/^(.+?) DIED at tick (\d+)/, 2, (m) => ["FAILOVER", `${m[1]} died · standby took over in the same tick`]],
+  [/missed 3 deadlines/, 2, () => ["FAILOVER", "active controller missed 3 deadlines · standby took over"]],
+  [/robot had NO controller for (\d+) ms -> it fell/, 3, (m) => ["ROBOT DOWN", `naive restart: ${m[1]} ms without a controller`]],
+  [/^AI pit crew: (ai v\d+) in control\. (.+)/, 1, (m) => ["AI GOAL MET", `${m[1]}: ${m[2]}`]],
+  [/^AI pit crew: (ai v\d+) sandbox rejected: (.+)/, 3, (m) => ["SANDBOX BLOCKED", `${m[1]}: ${m[2]}`]],
+  [/^operator kicked the robot \((-?[\d.]+)/, 0, (m) => { kickAt = performance.now(); kickDir = Math.sign(+m[1]) || 1; return null; }],
+];
+let bannerTimer = 0;
+function maybeBanner(e) {
+  for (const [re, lvl, fn] of BANNERS) {
+    const m = e.m.match(re);
+    if (!m) continue;
+    const r = fn(m);
+    if (!r) return;
+    const b = $("#banner");
+    b.className = `l${lvl} show`;
+    $("#banner-led").className = "led " + ({ 1: "g", 2: "a", 3: "r" }[lvl] || "c");
+    $("#banner-t").textContent = r[0];
+    $("#banner-m").textContent = r[1];
+    clearTimeout(bannerTimer);
+    bannerTimer = setTimeout(() => b.classList.remove("show"), 4200);
+    return;
+  }
+}
+
+/* ------------------------------------------------------------------ telemetry */
 function connect() {
   const es = new EventSource("/events");
+  let first = true;
   es.onmessage = (m) => {
     S = JSON.parse(m.data);
     lastFrame = performance.now();
     push(hist.th, S.th * DEG);
     push(hist.gth, S.ghost.on ? S.ghost.th * DEG : null);
     push(hist.lat, S.lat);
-    for (const e of S.ev) if (!seenEv.has(e.s)) { seenEv.add(e.s); addLog(e); }
+    for (const e of S.ev) if (!seenEv.has(e.s)) { seenEv.add(e.s); addLog(e); if (!first) maybeBanner(e); }
+    first = false;
     updatePanels();
     updateCrew(S.ai);
   };
@@ -281,45 +457,56 @@ function connect() {
 }
 function push(a, v) { a.push(v); if (a.length > HIST) a.shift(); }
 
-function ctlText(c) { return c ? `${c.n} v${c.v}` : null; }
-function setRole(id, c, fallback, meta) {
+function setModule(id, c, fallback, meta, led) {
   const el = $(id);
   el.classList.toggle("empty", !c && !fallback);
-  el.querySelector(".v").textContent = ctlText(c) || fallback || "–";
-  el.querySelector(".m").textContent = c ? meta(c) : "";
+  el.querySelector(".name").textContent = c ? `${c.n} v${c.v}` : (fallback || "empty");
+  el.querySelector(".meta").textContent = c ? meta(c) : "";
+  el.querySelector(".led").className = "led " + (c || fallback ? led : "");
 }
 
 function updatePanels() {
   const s = S;
-  const b = $("#badge");
-  b.classList.toggle("off", false);
-  b.innerHTML = `QNX 8.0 · <b>live</b> · tick ${s.tick} · 1 kHz`;
-  const srcName = ["no controller (motor off)", "active", "STANDBY (failover)", "built-in safety net"][s.src];
-  $("#src").innerHTML = `· in control: <b>${srcName}</b>${s.fallen ? " · <b style='color:var(--red)'>FALLEN</b>" : ""}`;
+  $("#lamp-link").className = "led g";
+  $("#lamp-link-t").textContent = "QNX 8.0 · live";
+  $("#lamp-loop").className = "led g";
+  $("#lamp-tick").textContent = `tick ${s.tick}`;
+  const srcName = ["nobody", "active", "STANDBY", "safety net"][s.src] || "?";
+  $("#lamp-ctl").className = "led " + (s.fallen ? "r" : s.src === 1 ? "g" : s.src === 0 ? "r" : "a");
+  const who = s.src === 1 && s.act ? `${s.act.n} v${s.act.v}` : s.src === 2 && s.sb ? `standby ${s.sb.n} v${s.sb.v}` : srcName;
+  $("#lamp-ctl-t").textContent = s.fallen ? "ROBOT DOWN" : who;
 
-  setRole("#r-act", s.act, s.safety ? "built-in safety net" : "nothing (safety net off)",
-          (c) => `pid ${c.pid} · ${c.lat.toFixed(0)} µs · max ${c.latmax.toFixed(0)} µs · misses ${c.miss}`);
-  setRole("#r-sb", s.sb, null, (c) => `pid ${c.pid} · kept warm on live data`);
-  setRole("#r-cand", s.cand, null,
-          (c) => `pid ${c.pid} · calls ${c.calls} · misses ${c.miss} · max ${c.latmax.toFixed(0)} µs`);
+  setModule("#r-act", s.act, s.safety ? "built-in safety net" : "nothing (safety net off)",
+            (c) => `pid ${c.pid} · ${c.lat.toFixed(0)} µs · max ${c.latmax.toFixed(0)} µs · late ${c.miss}`,
+            s.act ? "g" : s.safety ? "a" : "r");
+  setModule("#r-sb", s.sb, null, (c) => `pid ${c.pid} · kept warm on live data`, "v");
+  setModule("#r-cand", s.cand, null,
+            (c) => `pid ${c.pid} · calls ${c.calls} · late ${c.miss} · max ${c.latmax.toFixed(0)} µs`, "a blink");
 
-  // pipeline: ph 1 wait-reg, 2 ghost, 3 sync, 4 watch (watch is reported by the live loop)
-  const ph = s.ph === 4 || s.watch ? 4 : s.ph;
-  document.querySelectorAll(".step").forEach((st) => {
-    const p = +st.dataset.ph;
-    st.classList.toggle("done", ph > p && ph <= 4 && ph !== 5);
-    st.classList.toggle("now", ph === p);
-    const fill = st.querySelector(".fill");
-    fill.style.width = ph === p ? `${Math.min(100, (p === 4 ? s.wp : s.pp) * 100)}%` : "0";
+  // pipeline: ph 1 start-up, 2 ghost, 3 sync, 4 watch (watch reported by the live loop)
+  const ph = s.ph === 4 || s.watch ? 4 : (s.ph === 5 ? 0 : s.ph);
+  const nodes = [...document.querySelectorAll("#pipe .node")];
+  nodes.forEach((n) => {
+    const p = +n.dataset.ph, now = ph === p, done = ph > p;
+    n.classList.toggle("now", now);
+    n.classList.toggle("done", done);
+    n.querySelector(".led").className = "led" + (now ? " a blink" : done ? " g" : "");
+    n.querySelector(".fill").style.width = now ? `${Math.min(100, (p === 4 ? s.wp : s.pp) * 100)}%` : "0";
+  });
+  // wire i joins node i+1 and node i+2: live once both are passed, hot while flowing into the current one
+  document.querySelectorAll("#pipe .wire").forEach((w, i) => {
+    w.classList.toggle("live", ph > i + 2);
+    w.classList.toggle("hot", ph === i + 2);
   });
 
+  const unc = s.unc === undefined ? 0 : s.unc;
+  stat("#s-unc", unc, unc === 0);
+  stat("#s-miss", s.miss, s.miss === 0, unc === 0);
+  stat("#s-p99", s.p99.toFixed(0), s.p99 < 300);
   // green < 250 us; amber while the tick still lands inside its 1 ms period; red beyond that
   stat("#s-jit", (s.jp99 || 0).toFixed(0), (s.jp99 || 0) < 250, (s.jp99 || 0) < 1000);
-  $("#s-jit-l").textContent = `timer jitter p99 since start, µs (worst ${(s.jall || 0).toFixed(0)}, ${s.stalls || 0} host stalls)`;
-  stat("#s-p99", s.p99.toFixed(0), s.p99 < 300);
-  stat("#s-miss", s.miss, s.miss === 0, s.unc === 0);
-  stat("#s-unc", s.unc === undefined ? "–" : s.unc, s.unc === 0);
-  $("#s-hist .n").textContent = `${s.prom} · ${s.rej} · ${s.rb}`;
+  $("#s-jit-l").textContent = `timer jitter p99, µs · worst ${(s.jall || 0).toFixed(0)}, ${s.stalls || 0} host stalls`;
+  $("#s-hist .n").textContent = `${s.prom} · ${s.rej} · ${s.rb} · ${s.fo}`;
   $("#btn-load").classList.toggle("on", !!s.load);
   $("#btn-load").textContent = s.load ? "CPU storm: ON" : "CPU storm";
   $("#btn-wind").classList.toggle("on", windOn);
@@ -333,90 +520,433 @@ function stat(id, v, good, covered = false) {
   el.classList.toggle("bad", !good && !covered);
 }
 
-/* ---------------- drawing ---------------- */
+/* ------------------------------------------------------------------ drawing helpers */
 function fit(c) {
   const r = c.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
-  if (c.width !== Math.round(r.width * dpr) || c.height !== Math.round(r.height * dpr)) {
-    c.width = Math.round(r.width * dpr); c.height = Math.round(r.height * dpr);
-  }
+  const w = Math.round(r.width * dpr), h = Math.round(r.height * dpr);
+  const resized = c.width !== w || c.height !== h;
+  if (resized) { c.width = w; c.height = h; }
   const g = c.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0);
-  return [g, r.width, r.height];
+  return [g, r.width, r.height, resized];
 }
-
-function drawRobot(g, W, H, x, th, ghost) {
-  const TRACK = 2.4, margin = 40;
-  const k = (W - 2 * margin) / (2 * TRACK + 0.6);       // px per metre
-  const groundY = H - 50;
-  const cx = W / 2 + x * k;
-  const cw = 0.5 * k, ch = 0.22 * k, wheel = 0.07 * k;
-  const poleLen = 1.0 * k;
-  g.save();
-  if (ghost) { g.globalAlpha = 0.55; g.setLineDash([6, 5]); }
-  const col = ghost ? "#34d3ff" : "#e6e9ef";
-  // cart
-  g.strokeStyle = col; g.lineWidth = 2;
-  g.fillStyle = ghost ? "rgba(52,211,255,.08)" : "#1c2433";
-  roundRect(g, cx - cw / 2, groundY - ch - wheel * 2, cw, ch, 6); g.fill(); g.stroke();
-  // wheels
-  for (const dx of [-cw * 0.3, cw * 0.3]) {
-    g.beginPath(); g.arc(cx + dx, groundY - wheel, wheel, 0, Math.PI * 2); g.stroke();
-  }
-  // pole
-  const px = cx, py = groundY - ch - wheel * 2;
-  const tx = px + Math.sin(th) * poleLen, ty = py - Math.cos(th) * poleLen;
-  g.lineWidth = ghost ? 3 : 6; g.lineCap = "round";
-  const danger = Math.abs(th) * DEG;
-  g.strokeStyle = ghost ? col : danger > 6 ? "#ff4d5e" : danger > 3 ? "#ffb020" : "#3ddc84";
-  g.beginPath(); g.moveTo(px, py); g.lineTo(tx, ty); g.stroke();
-  g.fillStyle = g.strokeStyle;
-  g.beginPath(); g.arc(tx, ty, ghost ? 7 : 11, 0, Math.PI * 2); g.fill();
-  g.restore();
-  return { k, groundY, margin };
-}
-function roundRect(g, x, y, w, h, r) {
+function rr(g, x, y, w, h, r) {
   g.beginPath(); g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r);
   g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath();
 }
+function hexBolt(g, x, y, r) {
+  g.save(); g.translate(x, y);
+  const gr = g.createRadialGradient(-r * .3, -r * .3, r * .1, 0, 0, r);
+  gr.addColorStop(0, "#e5e9ef"); gr.addColorStop(.6, "#8a929e"); gr.addColorStop(1, "#3b414b");
+  g.fillStyle = gr; g.beginPath();
+  for (let i = 0; i < 6; i++) { const a = Math.PI / 6 + i * Math.PI / 3; g.lineTo(Math.cos(a) * r, Math.sin(a) * r); }
+  g.closePath(); g.fill(); g.strokeStyle = "rgba(0,0,0,.55)"; g.lineWidth = .8; g.stroke();
+  g.fillStyle = "rgba(0,0,0,.35)"; g.beginPath(); g.arc(0, 0, r * .38, 0, Math.PI * 2); g.fill();
+  g.restore();
+}
+function noiseCanvas(w, h, alpha, seed) {
+  const c = document.createElement("canvas"); c.width = w; c.height = h;
+  const g = c.getContext("2d"), img = g.createImageData(w, h);
+  let x = seed;
+  for (let i = 0; i < img.data.length; i += 4) {
+    x = (x * 1103515245 + 12345) & 0x7fffffff;
+    const v = (x >> 16) & 255;
+    img.data[i] = img.data[i + 1] = img.data[i + 2] = v; img.data[i + 3] = alpha;
+  }
+  g.putImageData(img, 0, 0);
+  return c;
+}
+let brushed = null;
+function brushedPattern(g) {
+  if (brushed) return g.createPattern(brushed, "repeat");
+  brushed = document.createElement("canvas"); brushed.width = 256; brushed.height = 64;
+  const b = brushed.getContext("2d");
+  let s = 7;
+  for (let y = 0; y < 64; y++) {
+    s = (s * 16807) % 2147483647;
+    b.fillStyle = `rgba(255,255,255,${(s % 100) / 100 * .08})`; b.fillRect(0, y, 256, 1);
+    s = (s * 16807) % 2147483647;
+    b.fillStyle = `rgba(0,0,0,${(s % 100) / 100 * .09})`; b.fillRect((s % 256), y, 40 + s % 120, 1);
+  }
+  return g.createPattern(brushed, "repeat");
+}
+
+/* ------------------------------------------------------------------ the robot cell
+   World units are metres. Track ±2.4 m, pole length 1.0 m (half-length 0.5 m in the physics). */
+const TRACK = 2.4, POLE = 1.0, BODY_W = 0.56, BODY_H = 0.2, WHEEL_R = 0.068;
+/* The track (±2.4 m) fixes the scale. The cart and wheels are drawn CART_ZOOM larger so they read
+   on video; the pole keeps its true length, and positions and angles are the true telemetry. */
+const CART_ZOOM = 1.2;
+let bg = null, view = null;
+
+function buildBackground(W, H) {
+  const dpr = window.devicePixelRatio || 1;
+  const c = document.createElement("canvas"); c.width = W * dpr; c.height = H * dpr;
+  const g = c.getContext("2d"); g.scale(dpr, dpr);
+  const k = (W - 70) / (2 * TRACK + 0.9), cx = W / 2, railY = H * 0.8;
+  view = { k, cx, railY, W, H };
+
+  // back wall: steel panels with seams and rivets
+  let gr = g.createLinearGradient(0, 0, 0, railY);
+  gr.addColorStop(0, "#1c222b"); gr.addColorStop(1, "#131820");
+  g.fillStyle = gr; g.fillRect(0, 0, W, railY + 30);
+  g.drawImage(noiseCanvas(256, 256, 10, 99), 0, 0, W, railY);
+  for (let x = 0; x < W; x += 180) {
+    g.fillStyle = "rgba(0,0,0,.35)"; g.fillRect(x, 0, 2, railY);
+    g.fillStyle = "rgba(255,255,255,.04)"; g.fillRect(x + 2, 0, 1, railY);
+    for (let y = 22; y < railY - 20; y += 56) {
+      g.fillStyle = "rgba(0,0,0,.5)"; g.beginPath(); g.arc(x + 9, y + 1, 2.2, 0, Math.PI * 2); g.fill();
+      g.fillStyle = "#4a525e"; g.beginPath(); g.arc(x + 9, y, 2.0, 0, Math.PI * 2); g.fill();
+    }
+  }
+  g.fillStyle = "rgba(0,0,0,.35)"; g.fillRect(0, railY * .38, W, 2);
+  g.fillStyle = "rgba(255,255,255,.03)"; g.fillRect(0, railY * .38 + 2, W, 1);
+  // wall stencil (top right, clear of the HUD)
+  g.save(); g.font = "800 30px ui-sans-serif, system-ui, sans-serif"; g.fillStyle = "rgba(255,255,255,.04)";
+  g.textAlign = "right"; g.fillText("CELL 01 · PS-1", W - 26, railY * .38 - 14); g.restore();
+  // hazard band along the floor joint
+  g.save(); g.beginPath(); g.rect(0, railY + 22, W, 8); g.clip();
+  for (let x = -20; x < W + 20; x += 18) {
+    g.fillStyle = "#c9a100"; g.beginPath(); g.moveTo(x, railY + 30); g.lineTo(x + 9, railY + 22); g.lineTo(x + 18, railY + 22); g.lineTo(x + 9, railY + 30); g.fill();
+  }
+  g.restore();
+  g.fillStyle = "rgba(0,0,0,.45)"; g.fillRect(0, railY + 22, W, 8);
+  g.globalAlpha = 1;
+  // floor: concrete with grain
+  gr = g.createLinearGradient(0, railY + 30, 0, H);
+  gr.addColorStop(0, "#262a31"); gr.addColorStop(1, "#111418");
+  g.fillStyle = gr; g.fillRect(0, railY + 30, W, H - railY - 30);
+  g.drawImage(noiseCanvas(256, 64, 18, 7), 0, railY + 30, W, H - railY - 30);
+  // rail base plate
+  const x0 = cx - (TRACK + 0.18) * k, x1 = cx + (TRACK + 0.18) * k;
+  gr = g.createLinearGradient(0, railY, 0, railY + 24);
+  gr.addColorStop(0, "#3a414b"); gr.addColorStop(1, "#1b1f25");
+  g.fillStyle = gr; rr(g, x0, railY + 2, x1 - x0, 20, 3); g.fill();
+  g.strokeStyle = "rgba(0,0,0,.6)"; g.stroke();
+  // polished rail on top
+  gr = g.createLinearGradient(0, railY - 4, 0, railY + 4);
+  gr.addColorStop(0, "#f1f4f8"); gr.addColorStop(.45, "#9aa2ad"); gr.addColorStop(1, "#4d545e");
+  g.fillStyle = gr; g.fillRect(x0 + 6, railY - 4, x1 - x0 - 12, 7);
+  // bolts and scale every 0.4 m / 0.5 m
+  for (let m = -TRACK; m <= TRACK + 1e-6; m += 0.4) hexBolt(g, cx + m * k, railY + 14, 4);
+  g.font = "10px ui-monospace, Consolas, monospace"; g.fillStyle = "#6f7887"; g.textAlign = "center";
+  for (let m = -2; m <= 2; m += 0.5) {
+    const x = cx + m * k;
+    g.fillStyle = "#59616e"; g.fillRect(x, railY + 30, 1, m % 1 === 0 ? 9 : 5);
+    if (m % 1 === 0) { g.fillStyle = "#7b8493"; g.fillText(`${m > 0 ? "+" : ""}${m} m`, x, railY + 47); }
+  }
+  g.textAlign = "left";
+  // end stops: yellow/black blocks with rubber bumpers
+  for (const side of [-1, 1]) {
+    const ex = cx + side * (TRACK + 0.12) * k, w = 0.12 * k, h = 46;
+    g.save(); rr(g, ex - w / 2, railY - h + 6, w, h, 3); g.clip();
+    g.fillStyle = "#1a1b1d"; g.fillRect(ex - w / 2, railY - h, w, h + 10);
+    g.fillStyle = "#f2c200";
+    for (let y = -h; y < 20; y += 12) { g.beginPath(); g.moveTo(ex - w, railY + y); g.lineTo(ex + w, railY + y - 16); g.lineTo(ex + w, railY + y - 10); g.lineTo(ex - w, railY + y + 6); g.fill(); }
+    g.restore();
+    g.strokeStyle = "rgba(0,0,0,.7)"; rr(g, ex - w / 2, railY - h + 6, w, h, 3); g.stroke();
+    g.fillStyle = "#0d0e10"; rr(g, ex - side * w / 2 - (side > 0 ? 7 : 0), railY - 26, 7, 18, 3); g.fill();
+    hexBolt(g, ex, railY - h + 14, 3.2);
+  }
+  // junction box at the far left of the wall; its conduit runs down and along the floor tray to
+  // the cable-carrier anchor at the centre, well away from where the pole swings
+  const jx = cx - (TRACK + 0.05) * k + 6, jy = railY * .38 + 14;
+  g.strokeStyle = "#0e1115"; g.lineWidth = 8; g.lineCap = "round";
+  g.beginPath(); g.moveTo(jx, jy + 44); g.lineTo(jx, railY - 30); g.quadraticCurveTo(jx, railY - 22, jx + 10, railY - 22);
+  g.lineTo(cx - 20, railY - 22); g.stroke();
+  g.strokeStyle = "#2b313a"; g.lineWidth = 5; g.stroke();
+  g.strokeStyle = "rgba(255,255,255,.08)"; g.lineWidth = 1; g.stroke();
+  for (let x = jx + 40; x < cx - 30; x += 70) { g.fillStyle = "#3d4450"; rr(g, x, railY - 27, 6, 10, 1.5); g.fill(); }
+  gr = g.createLinearGradient(jx, jy, jx + 60, jy + 46); gr.addColorStop(0, "#3a414c"); gr.addColorStop(1, "#22272e");
+  g.fillStyle = gr; rr(g, jx - 30, jy, 60, 44, 4); g.fill(); g.strokeStyle = "rgba(0,0,0,.7)"; g.lineWidth = 1; g.stroke();
+  [[-24, 6], [24, 6], [-24, 38], [24, 38]].forEach(([dx, dy]) => hexBolt(g, jx + dx, jy + dy, 2.4));
+  g.fillStyle = "#f2c200"; g.font = "700 9px ui-sans-serif, system-ui"; g.textAlign = "center";
+  g.fillText("⚡ 24V DC", jx, jy + 20); g.fillStyle = "#8b94a3"; g.fillText("MOTOR", jx, jy + 32); g.textAlign = "left";
+  g.lineCap = "butt";
+  // cable-carrier anchor at the centre of the travel
+  g.fillStyle = "#2b3038"; rr(g, cx - 18, railY - 28, 36, 14, 2); g.fill();
+  g.strokeStyle = "rgba(0,0,0,.6)"; g.stroke();
+  hexBolt(g, cx - 11, railY - 21, 2.6); hexBolt(g, cx + 11, railY - 21, 2.6);
+  // vignette
+  gr = g.createRadialGradient(W / 2, H * .55, H * .2, W / 2, H * .55, W * .7);
+  gr.addColorStop(0, "rgba(0,0,0,0)"); gr.addColorStop(1, "rgba(0,0,0,.55)");
+  g.fillStyle = gr; g.fillRect(0, 0, W, H);
+  bg = c;
+}
+
+function wheel(g, x, y, r, rot, ghost) {
+  g.save(); g.translate(x, y);
+  if (ghost) {
+    g.strokeStyle = "rgba(51,214,255,.8)"; g.lineWidth = 1.4;
+    g.beginPath(); g.arc(0, 0, r, 0, Math.PI * 2); g.stroke();
+    g.rotate(rot); for (let i = 0; i < 5; i++) { g.rotate(Math.PI * 2 / 5); g.beginPath(); g.moveTo(0, 0); g.lineTo(r * .8, 0); g.stroke(); }
+    g.restore(); return;
+  }
+  let gr = g.createRadialGradient(-r * .3, -r * .3, r * .2, 0, 0, r);
+  gr.addColorStop(0, "#3a3d42"); gr.addColorStop(.7, "#1a1b1e"); gr.addColorStop(1, "#0b0b0d");
+  g.fillStyle = gr; g.beginPath(); g.arc(0, 0, r, 0, Math.PI * 2); g.fill();
+  g.rotate(rot);
+  g.strokeStyle = "rgba(0,0,0,.65)"; g.lineWidth = 1.6;
+  for (let i = 0; i < 18; i++) { g.rotate(Math.PI * 2 / 18); g.beginPath(); g.moveTo(r * .82, 0); g.lineTo(r, 0); g.stroke(); }
+  gr = g.createRadialGradient(-r * .15, -r * .2, 1, 0, 0, r * .55);
+  gr.addColorStop(0, "#e9edf2"); gr.addColorStop(.6, "#8d96a2"); gr.addColorStop(1, "#4a515b");
+  g.fillStyle = gr; g.beginPath(); g.arc(0, 0, r * .55, 0, Math.PI * 2); g.fill();
+  g.fillStyle = "#2a2f36";
+  for (let i = 0; i < 5; i++) { g.rotate(Math.PI * 2 / 5); g.beginPath(); g.arc(r * .33, 0, r * .07, 0, Math.PI * 2); g.fill(); }
+  g.fillStyle = "#1b1f25"; g.beginPath(); g.arc(0, 0, r * .14, 0, Math.PI * 2); g.fill();
+  g.restore();
+}
+
+function dragChain(g, cartX, attachY) {
+  // cable carrier: lower run fixed from the anchor at the centre, loop to the right of the cart, upper run to the cart
+  const { k, cx, railY } = view;
+  const ax = cx, lowY = railY - 12, hiY = attachY;
+  const r = (lowY - hiY) / 2;
+  const Lc = 2.55 * k;
+  const loopX = Math.min((ax + cartX + Lc) / 2, cx + (TRACK + 0.05) * k);
+  const pts = [];
+  // links laid end to end along the path; each link is a plastic shell with a pin on each side
+  const step = 12;
+  for (let x = loopX; x >= cartX; x -= step) pts.push([x, hiY, 0]);
+  for (let a = Math.PI / 2; a >= -Math.PI / 2; a -= step / r) pts.push([loopX + Math.cos(a) * r, hiY + r - Math.sin(a) * r, -a + Math.PI / 2]);
+  for (let x = loopX; x >= ax; x -= step) pts.push([x, lowY, Math.PI]);
+  g.save();
+  g.strokeStyle = "#0b0d10"; g.lineWidth = 15; g.lineJoin = "round";      // shadow body under the links
+  g.beginPath(); pts.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y))); g.stroke();
+  g.restore();
+  for (const [x, y, a] of pts) {
+    g.save(); g.translate(x, y); g.rotate(a);
+    const gr = g.createLinearGradient(0, -7, 0, 7);
+    gr.addColorStop(0, "#3b414a"); gr.addColorStop(.5, "#22262c"); gr.addColorStop(1, "#141619");
+    g.fillStyle = gr; rr(g, -6.5, -7, 13, 14, 2.5); g.fill();
+    g.strokeStyle = "rgba(0,0,0,.7)"; g.lineWidth = 1; g.stroke();
+    g.fillStyle = "#59606b"; g.beginPath(); g.arc(-4, 0, 1.6, 0, Math.PI * 2); g.arc(4, 0, 1.6, 0, Math.PI * 2); g.fill();
+    g.restore();
+  }
+}
+
+function drawRobot(g, x, th, ghost, force) {
+  const { k, cx, railY } = view;
+  const px = cx + x * k;
+  const kc = k * CART_ZOOM;
+  const r = WHEEL_R * kc, bw = BODY_W * kc, bh = BODY_H * kc;
+  const wheelY = railY - 4 - r;
+  const bodyY = wheelY - r * .35 - bh;             // top of body
+  const pivX = px, pivY = bodyY - 4;
+  const rot = x / WHEEL_R;                         // wheels roll with the cart
+  const L = POLE * k, pw = Math.max(6, 0.042 * k);
+  const tipX = pivX + Math.sin(th) * L, tipY = pivY - Math.cos(th) * L;
+
+  if (ghost) {
+    g.save();
+    g.strokeStyle = "rgba(51,214,255,.85)"; g.fillStyle = "rgba(51,214,255,.07)"; g.lineWidth = 1.5;
+    g.shadowColor = "rgba(51,214,255,.8)"; g.shadowBlur = 10;
+    rr(g, px - bw / 2, bodyY, bw, bh, 5); g.fill(); g.stroke();
+    wheel(g, px - bw * .3, wheelY, r, rot, true); wheel(g, px + bw * .3, wheelY, r, rot, true);
+    g.beginPath(); g.moveTo(pivX, pivY); g.lineTo(tipX, tipY); g.lineWidth = 3; g.stroke();
+    g.beginPath(); g.arc(tipX, tipY, 0.05 * k, 0, Math.PI * 2); g.stroke();
+    // label above the twin's tip, tied to it with a thin leader line
+    g.shadowBlur = 0;
+    const lx = tipX + 14, ly = Math.max(16, tipY - 22);
+    g.strokeStyle = "rgba(51,214,255,.6)"; g.lineWidth = 1;
+    g.beginPath(); g.moveTo(tipX + 0.05 * k, tipY - 4); g.lineTo(lx, ly + 4); g.stroke();
+    g.font = "700 11px ui-monospace, Consolas, monospace";
+    const label = "DIGITAL TWIN";
+    const tw = g.measureText(label).width + 12;
+    g.fillStyle = "rgba(6,24,30,.85)"; rr(g, lx, ly - 10, tw, 18, 4); g.fill();
+    g.strokeStyle = "rgba(51,214,255,.7)"; g.stroke();
+    g.fillStyle = "#9cecff"; g.fillText(label, lx + 6, ly + 3);
+    g.restore();
+    return;
+  }
+
+  // floor shadow
+  let gr = g.createRadialGradient(px, railY + 34, 4, px, railY + 34, bw * .9);
+  gr.addColorStop(0, "rgba(0,0,0,.55)"); gr.addColorStop(1, "rgba(0,0,0,0)");
+  g.fillStyle = gr; g.beginPath(); g.ellipse(px, railY + 36, bw * .9, 9, 0, 0, Math.PI * 2); g.fill();
+  g.save(); g.globalAlpha = .28; g.strokeStyle = "#000"; g.lineWidth = pw; g.lineCap = "round";
+  g.beginPath(); g.moveTo(px, railY + 36); g.lineTo(px + Math.sin(th) * L * .9 + L * .25, railY + 36 + 10); g.stroke(); g.restore();
+
+  // cable carrier behind the cart
+  dragChain(g, px - bw * .1, bodyY + bh * .45);
+
+  // carriage block on the rail
+  gr = g.createLinearGradient(0, railY - 12, 0, railY + 2);
+  gr.addColorStop(0, "#5c6470"); gr.addColorStop(1, "#262b33");
+  g.fillStyle = gr; rr(g, px - bw * .42, railY - 10, bw * .84, 10, 2); g.fill();
+
+  // motor housing under the body (dark, finned)
+  gr = g.createLinearGradient(0, bodyY + bh, 0, wheelY + r * .4);
+  gr.addColorStop(0, "#2a2e34"); gr.addColorStop(1, "#121418");
+  g.fillStyle = gr; rr(g, px - bw * .17, bodyY + bh - 2, bw * .34, r * 1.25, 3); g.fill();
+  g.fillStyle = "rgba(255,255,255,.06)";
+  for (let i = 0; i < 6; i++) g.fillRect(px - bw * .15 + i * bw * .055, bodyY + bh + 2, 2, r * .9);
+
+  wheel(g, px - bw * .3, wheelY, r, rot, false);
+  wheel(g, px + bw * .3, wheelY, r, rot, false);
+
+  // brushed aluminium body
+  rr(g, px - bw / 2, bodyY, bw, bh, 6);
+  gr = g.createLinearGradient(0, bodyY, 0, bodyY + bh);
+  gr.addColorStop(0, "#dfe3e9"); gr.addColorStop(.18, "#b4bbc5"); gr.addColorStop(.55, "#8b939e"); gr.addColorStop(1, "#5f6670");
+  g.fillStyle = gr; g.fill();
+  g.save(); g.clip(); g.globalAlpha = .9; g.fillStyle = brushedPattern(g); g.fillRect(px - bw / 2, bodyY, bw, bh); g.restore();
+  g.strokeStyle = "rgba(0,0,0,.65)"; g.lineWidth = 1.2; rr(g, px - bw / 2, bodyY, bw, bh, 6); g.stroke();
+  g.strokeStyle = "rgba(255,255,255,.45)"; g.lineWidth = 1; g.beginPath(); g.moveTo(px - bw / 2 + 6, bodyY + 1.2); g.lineTo(px + bw / 2 - 6, bodyY + 1.2); g.stroke();
+  // inset control panel with vent, label and status LED
+  const ipx = px - bw * .36, ipy = bodyY + bh * .26, ipw = bw * .72, iph = bh * .52;
+  gr = g.createLinearGradient(0, ipy, 0, ipy + iph); gr.addColorStop(0, "#15181d"); gr.addColorStop(1, "#22262d");
+  g.fillStyle = gr; rr(g, ipx, ipy, ipw, iph, 3); g.fill();
+  g.strokeStyle = "rgba(255,255,255,.12)"; g.stroke();
+  for (let i = 0; i < 7; i++) { g.fillStyle = "#0a0b0d"; rr(g, ipx + 8 + i * 6, ipy + iph * .25, 3, iph * .5, 1.5); g.fill(); }
+  g.font = `700 ${Math.max(9, iph * .42)}px ui-monospace, Consolas, monospace`;
+  g.fillStyle = "#c9ced6"; g.fillText("PS-1", ipx + ipw * .45, ipy + iph * .68);
+  const ledCol = S && S.fallen ? "#ff4b59" : S && S.src === 1 ? "#39e07f" : S && S.src === 0 ? "#ff4b59" : "#ffb21f";
+  g.save(); g.shadowColor = ledCol; g.shadowBlur = 10; g.fillStyle = ledCol;
+  g.beginPath(); g.arc(ipx + ipw - 9, ipy + iph / 2, 3.2, 0, Math.PI * 2); g.fill(); g.restore();
+  // corner bolts
+  [[-1, -1], [1, -1], [-1, 1], [1, 1]].forEach(([sx, sy]) => hexBolt(g, px + sx * (bw / 2 - 7), bodyY + bh / 2 + sy * (bh / 2 - 7), 3.3));
+
+  // force arrow on the floor
+  if (Math.abs(force) > 0.15) {
+    const len = Math.max(-1, Math.min(1, force / 30)) * 0.9 * k, ay = railY + 60;
+    g.save(); g.globalAlpha = .9;
+    gr = g.createLinearGradient(px, 0, px + len, 0); gr.addColorStop(0, "rgba(255,138,30,.15)"); gr.addColorStop(1, "rgba(255,138,30,.95)");
+    g.strokeStyle = gr; g.lineWidth = 5; g.lineCap = "round"; g.beginPath(); g.moveTo(px, ay); g.lineTo(px + len, ay); g.stroke();
+    const d = Math.sign(len); g.fillStyle = "#ff8a1e";
+    g.beginPath(); g.moveTo(px + len + d * 9, ay); g.lineTo(px + len - d * 2, ay - 7); g.lineTo(px + len - d * 2, ay + 7); g.fill();
+    g.font = "700 11px ui-monospace, Consolas, monospace"; g.fillStyle = "#ffb070"; g.textAlign = "center";
+    g.fillText(`motor ${force.toFixed(1)} N`, px + len / 2, ay + 18); g.textAlign = "left";
+    g.restore();
+  }
+
+  // tilt gauge at the pivot: ±6° rollback envelope
+  const gR = 0.34 * k;
+  g.save(); g.lineWidth = 6;
+  g.strokeStyle = "rgba(57,224,127,.22)"; g.beginPath(); g.arc(pivX, pivY, gR, -Math.PI / 2 - 6 / DEG, -Math.PI / 2 + 6 / DEG); g.stroke();
+  g.strokeStyle = "rgba(255,75,89,.16)";
+  g.beginPath(); g.arc(pivX, pivY, gR, -Math.PI / 2 - 30 / DEG, -Math.PI / 2 - 6 / DEG); g.stroke();
+  g.beginPath(); g.arc(pivX, pivY, gR, -Math.PI / 2 + 6 / DEG, -Math.PI / 2 + 30 / DEG); g.stroke();
+  g.lineWidth = 1; g.strokeStyle = "rgba(255,255,255,.35)";
+  for (let a = -30; a <= 30; a += 6) {
+    const ar = -Math.PI / 2 + a / DEG, rr1 = gR + 5, rr2 = gR + (a % 30 === 0 || a === 0 ? 12 : 8);
+    g.beginPath(); g.moveTo(pivX + Math.cos(ar) * rr1, pivY + Math.sin(ar) * rr1); g.lineTo(pivX + Math.cos(ar) * rr2, pivY + Math.sin(ar) * rr2); g.stroke();
+  }
+  g.restore();
+
+  // pole: anodised aluminium rod
+  g.save(); g.translate(pivX, pivY); g.rotate(th);
+  gr = g.createLinearGradient(-pw / 2, 0, pw / 2, 0);
+  gr.addColorStop(0, "#6c7480"); gr.addColorStop(.35, "#eef1f5"); gr.addColorStop(.6, "#a7aeb8"); gr.addColorStop(1, "#4e5560");
+  g.fillStyle = gr; rr(g, -pw / 2, -L, pw, L, pw / 2); g.fill();
+  g.strokeStyle = "rgba(0,0,0,.45)"; g.lineWidth = 1; g.stroke();
+  // tilt band on the rod: green inside the envelope, amber near it, red outside
+  const tilt = Math.abs(th) * DEG;
+  const band = tilt > 6 ? "#ff4b59" : tilt > 3 ? "#ffb21f" : "#39e07f";
+  g.shadowColor = band; g.shadowBlur = 10; g.fillStyle = band; g.fillRect(-pw / 2 - 1, -L * .52, pw + 2, 5); g.shadowBlur = 0;
+  // steel weight at the top
+  const mw = 0.14 * k, mh = 0.1 * k;
+  gr = g.createLinearGradient(-mw / 2, 0, mw / 2, 0);
+  gr.addColorStop(0, "#3d434c"); gr.addColorStop(.3, "#dfe4ea"); gr.addColorStop(.55, "#9099a5"); gr.addColorStop(1, "#353b44");
+  g.fillStyle = gr; rr(g, -mw / 2, -L - mh / 2, mw, mh, 4); g.fill();
+  g.strokeStyle = "rgba(0,0,0,.6)"; g.stroke();
+  g.fillStyle = "rgba(0,0,0,.35)"; g.fillRect(-mw / 2, -L - 1, mw, 2);
+  g.restore();
+  // pivot bearing
+  gr = g.createLinearGradient(0, pivY - 12, 0, pivY + 10); gr.addColorStop(0, "#3a4049"); gr.addColorStop(1, "#191c21");
+  g.fillStyle = gr; rr(g, pivX - 16, pivY - 7, 32, 13, 3); g.fill();
+  gr = g.createRadialGradient(pivX - 3, pivY - 3, 1, pivX, pivY, 9);
+  gr.addColorStop(0, "#f3f5f8"); gr.addColorStop(.6, "#8c949f"); gr.addColorStop(1, "#3a4049");
+  g.fillStyle = gr; g.beginPath(); g.arc(pivX, pivY, 8, 0, Math.PI * 2); g.fill();
+  g.fillStyle = "#14171b"; g.beginPath(); g.arc(pivX, pivY, 3, 0, Math.PI * 2); g.fill();
+  // gauge needle
+  g.save(); g.strokeStyle = band; g.lineWidth = 2; g.shadowColor = band; g.shadowBlur = 6;
+  const na = -Math.PI / 2 + Math.max(-32, Math.min(32, th * DEG)) / DEG;
+  g.beginPath(); g.moveTo(pivX + Math.cos(na) * (gR - 8), pivY + Math.sin(na) * (gR - 8)); g.lineTo(pivX + Math.cos(na) * (gR + 12), pivY + Math.sin(na) * (gR + 12)); g.stroke();
+  g.restore();
+
+  // impact flash when the operator kicks the robot
+  const age = performance.now() - kickAt;
+  if (age < 450) {
+    const a = 1 - age / 450, hx = pivX + Math.sin(th) * L * .8, hy = pivY - Math.cos(th) * L * .8;
+    g.save(); g.globalAlpha = a; g.strokeStyle = "#ffe08a"; g.lineWidth = 2.5;
+    for (let i = 0; i < 7; i++) {
+      const ang = (kickDir > 0 ? Math.PI : 0) + (i - 3) * .28, r0 = 12 + (1 - a) * 10, r1 = r0 + 14;
+      g.beginPath(); g.moveTo(hx + Math.cos(ang) * r0, hy + Math.sin(ang) * r0); g.lineTo(hx + Math.cos(ang) * r1, hy + Math.sin(ang) * r1); g.stroke();
+    }
+    g.restore();
+  }
+}
+
+function hud(g, W) {
+  const s = S;
+  const items = [["TILT", `${(s.th * DEG).toFixed(2)}°`], ["CART", `${s.x >= 0 ? "+" : ""}${s.x.toFixed(3)} m`],
+                 ["MOTOR", `${s.f >= 0 ? "+" : ""}${s.f.toFixed(1)} N`], ["IN CONTROL", (s.act ? `${s.act.n} v${s.act.v}` : s.safety ? "safety net" : "nobody")]];
+  let x = 14;
+  g.save();
+  for (const [k, v] of items) {
+    g.font = "700 15px ui-monospace, Consolas, monospace";
+    const w = Math.max(70, g.measureText(v).width + 20);
+    g.fillStyle = "rgba(8,10,13,.72)"; rr(g, x, 12, w, 42, 6); g.fill();
+    g.strokeStyle = "rgba(255,255,255,.08)"; g.stroke();
+    g.font = "700 9.5px ui-sans-serif, system-ui"; g.fillStyle = "#7f8898"; g.fillText(k, x + 10, 27);
+    g.font = "700 15px ui-monospace, Consolas, monospace"; g.fillStyle = "#e8ebf0"; g.fillText(v, x + 10, 46);
+    x += w + 8;
+  }
+  if (s.ghost.on) {
+    const t = `GHOST LAP  ${s.ghost.t.toFixed(2)} / 3.00 s   twin max tilt ${s.ghost.max.toFixed(1)}°`;
+    g.font = "700 12px ui-monospace, Consolas, monospace";
+    const w = g.measureText(t).width + 22;
+    g.fillStyle = "rgba(8,30,38,.8)"; rr(g, 14, 60, w, 26, 6); g.fill();
+    g.strokeStyle = "rgba(51,214,255,.55)"; g.stroke();
+    g.fillStyle = "#7fe6ff"; g.fillText(t, 25, 77);
+  }
+  if (s.load) {
+    g.font = "700 12px ui-monospace, Consolas, monospace"; const t = "CPU STORM ON · every core busy";
+    const w = g.measureText(t).width + 22;
+    g.fillStyle = "rgba(40,10,14,.85)"; rr(g, W - w - 14, 12, w, 26, 6); g.fill(); g.strokeStyle = "rgba(255,75,89,.6)"; g.stroke();
+    g.fillStyle = "#ff8a94"; g.fillText(t, W - w - 3, 29);
+  }
+  g.restore();
+}
 
 function drawScene() {
-  const [g, W, H] = fit($("#scene"));
-  g.clearRect(0, 0, W, H);
-  const TRACK = 2.4, margin = 40;
-  const k = (W - 2 * margin) / (2 * TRACK + 0.6), groundY = H - 50;
-  // track
-  g.strokeStyle = "#2b3548"; g.lineWidth = 2;
-  g.beginPath(); g.moveTo(W / 2 - TRACK * k, groundY); g.lineTo(W / 2 + TRACK * k, groundY); g.stroke();
-  for (const e of [-TRACK, TRACK]) { g.beginPath(); g.moveTo(W / 2 + e * k, groundY); g.lineTo(W / 2 + e * k, groundY - 30); g.stroke(); }
-  g.fillStyle = "#8a93a6"; g.font = "11px ui-monospace, Consolas, monospace";
-  g.fillText("0", W / 2 - 3, groundY + 16);
-  if (!S) { g.fillText("waiting for telemetry from QNX…", 16, 22); return; }
-  if (S.ghost.on) drawRobot(g, W, H, S.ghost.x, S.ghost.th, true);
-  drawRobot(g, W, H, S.x, S.th, false);
-  g.fillStyle = "#e6e9ef"; g.font = "600 13px ui-monospace, Consolas, monospace";
-  g.fillText(`tilt ${(S.th * DEG).toFixed(2)}°   x ${S.x.toFixed(3)} m   force ${S.f.toFixed(1)} N`, 16, 22);
-  if (S.ghost.on) {
-    g.fillStyle = "#34d3ff";
-    g.fillText(`ghost lap ${S.ghost.t.toFixed(2)} s / 3.00 s   candidate drives the twin   max tilt ${S.ghost.max.toFixed(1)}°`, 16, 42);
+  const [g, W, H, resized] = fit($("#scene"));
+  if (resized || !bg) buildBackground(W, H);
+  g.drawImage(bg, 0, 0, W, H);
+  if (!S) {
+    g.fillStyle = "#c3cad5"; g.font = "600 14px ui-sans-serif, system-ui"; g.fillText("connecting to the QNX target…", 18, 30);
+    return;
   }
-  if (S.fallen) { g.fillStyle = "#ff4d5e"; g.font = "700 28px system-ui"; g.fillText("ROBOT FELL", W / 2 - 80, 90); }
+  drawRobot(g, S.x, S.th, false, S.f);
+  // the twin is a translucent hologram drawn in front, so it stays visible when it overlaps the robot
+  if (S.ghost.on) { g.save(); g.globalAlpha = .9; drawRobot(g, S.ghost.x, S.ghost.th, true, 0); g.restore(); }
+  hud(g, W);
+  if (S.fallen) {
+    g.save(); g.fillStyle = "rgba(60,0,8,.35)"; g.fillRect(0, 0, W, H);
+    g.font = "800 34px ui-sans-serif, system-ui"; g.textAlign = "center"; g.fillStyle = "#ff4b59";
+    g.shadowColor = "#ff4b59"; g.shadowBlur = 16; g.fillText("ROBOT DOWN", W / 2, H * .42);
+    g.shadowBlur = 0; g.font = "600 13px ui-sans-serif, system-ui"; g.fillStyle = "#ffc2c7";
+    g.fillText("press reset robot", W / 2, H * .42 + 24); g.restore();
+  }
   if (performance.now() - lastFrame > 1500) {
-    g.fillStyle = "#ff4d5e"; g.font = "600 13px system-ui"; g.fillText("telemetry stalled", W - 140, 22);
+    g.fillStyle = "#ff4b59"; g.font = "700 13px ui-sans-serif, system-ui"; g.fillText("telemetry stalled", W - 140, H - 14);
   }
 }
 
 function drawChart() {
   const [g, W, H] = fit($("#chart"));
   g.clearRect(0, 0, W, H);
-  const lim = 15, y = (v) => H / 2 - (v / lim) * (H / 2 - 6);
-  g.strokeStyle = "#1e2636"; g.lineWidth = 1;
-  for (const v of [-10, -6, 0, 6, 10]) { g.beginPath(); g.moveTo(0, y(v)); g.lineTo(W, y(v)); g.stroke(); }
-  g.fillStyle = "#8a93a6"; g.font = "10px ui-monospace, Consolas, monospace";
-  g.fillText("tilt °  (±6° = rollback envelope)", 6, 12);
-  g.strokeStyle = "rgba(255,77,94,.35)"; g.setLineDash([4, 4]);
+  const lim = 15, y = (v) => H / 2 - (v / lim) * (H / 2 - 8);
+  g.fillStyle = "rgba(57,224,127,.06)"; g.fillRect(0, y(6), W, y(-6) - y(6));
+  g.strokeStyle = "#1c232d"; g.lineWidth = 1;
+  for (const v of [-10, 0, 10]) { g.beginPath(); g.moveTo(0, y(v)); g.lineTo(W, y(v)); g.stroke(); }
+  g.strokeStyle = "rgba(255,75,89,.4)"; g.setLineDash([4, 4]);
   for (const v of [-6, 6]) { g.beginPath(); g.moveTo(0, y(v)); g.lineTo(W, y(v)); g.stroke(); }
   g.setLineDash([]);
-  line(g, hist.gth, W, y, "#34d3ff", lim);
-  line(g, hist.th, W, y, "#e6e9ef", lim);
+  g.fillStyle = "#6f7887"; g.font = "10px ui-monospace, Consolas, monospace";
+  g.fillText("pole tilt, last 20 s  ·  band = ±6° rollback envelope  ·  cyan = digital twin", 8, 12);
+  line(g, hist.gth, W, y, "#33d6ff", lim);
+  line(g, hist.th, W, y, "#e8ebf0", lim);
 }
 function line(g, a, W, y, col, lim) {
   g.strokeStyle = col; g.lineWidth = 1.6; g.beginPath();
@@ -433,18 +963,20 @@ function line(g, a, W, y, col, lim) {
 function drawLat() {
   const [g, W, H] = fit($("#lat"));
   g.clearRect(0, 0, W, H);
-  const max = 300;
-  g.fillStyle = "#8a93a6"; g.font = "10px ui-monospace, Consolas, monospace";
-  g.fillText("live MsgSend round trip, µs (budget 300)", 4, 10);
-  const bw = W / HIST;
+  const max = 300, bw = W / HIST, base = H - 2;
+  g.fillStyle = "#0c1015"; g.fillRect(0, 0, W, H);
   hist.lat.forEach((v, i) => {
-    const h = Math.min(1, v / max) * (H - 14);
-    g.fillStyle = v > 300 ? "#ff4d5e" : v > 150 ? "#ffb020" : "#3ddc84";
-    g.fillRect(W - (hist.lat.length - i) * bw, H - h, Math.max(1, bw - 0.5), h);
+    // square-root scale: typical 10-40 us answers stay visible next to the 300 us budget
+    const h = Math.max(1, Math.sqrt(Math.min(1, v / max)) * (H - 16));
+    g.fillStyle = v > 300 ? "#ff4b59" : v > 150 ? "#ffb21f" : "#39e07f";
+    g.fillRect(W - (hist.lat.length - i) * bw, base - h, Math.max(1, bw), h);
   });
+  g.fillStyle = "#6f7887"; g.font = "10px ui-monospace, Consolas, monospace";
+  g.fillText("controller round trip per tick (√ scale, top = 300 µs budget)", 6, 11);
 }
 
 function frame() { drawScene(); drawChart(); drawLat(); requestAnimationFrame(frame); }
+window.addEventListener("resize", () => { bg = null; });
 connect();
 requestAnimationFrame(frame);
 </script>

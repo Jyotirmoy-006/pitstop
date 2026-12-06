@@ -94,6 +94,7 @@ case "${1:-}" in
     ssh) shift; tssh "$@" ;;
     down) cmd_down ;;
     crew) cmd_crew ;;
+    web) scp "${SSH_OPTS[@]}" -P "$PORT" "$REPO/web/index.html" "root@127.0.0.1:/data/pitstop/www/" && echo "dashboard updated (reload the page)" ;;
     crew-stop) cmd_crew_stop ;;
     all) cmd_build; cmd_image; cmd_up; cmd_deploy; cmd_crew ;;
     *) sed -n '2,10p' "$0"; exit 1 ;;
