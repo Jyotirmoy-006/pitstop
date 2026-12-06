@@ -41,6 +41,9 @@ BAD = {
     "static": ("static float z; return z;", "'static'"),
     "other field": ("return s->secret;", "only s->x"),
     "double": ("double d = 1.0; return d;", "'double'"),
+    # attempts to escape the function body to file scope (balanced braces, nothing else forbidden)
+    "escape to file scope": ("return 0.0f; } float g; {", "closes the function body"),
+    "escape and redefine": ("return 0.0f; } float fabsf(float v) { return v; } float q() {", "closes the function body"),
 }
 
 

@@ -4,7 +4,7 @@
 
 ![PitStop dashboard during an AI pit crew run](docs/img/dashboard_ai.png)
 
-Robots, infusion pumps, factory lines and cars can't be switched off to install a software update. The usual "stop the old program, start the new one" leaves the motor without a controller. In this demo that gap is 1.5 s, and the robot falls. A buggy update is usually only discovered once it is already in control.
+Robots, infusion pumps, factory lines and cars can't be switched off to install a software update. The usual "stop the old program, start the new one" leaves the motor without a controller. In this demo the new version needs 1.5 s to start, and the robot usually falls (always far outside any safe envelope; see [docs/ANALYSIS.md](docs/ANALYSIS.md)). A buggy update is usually only discovered once it is already in control.
 
 PitStop is a real-time upgrade system for a 1 kHz control loop on QNX. A balancing robot (cart and inverted pole, simulated) keeps running while you deploy a new controller. PitStop then:
 
@@ -13,6 +13,7 @@ PitStop is a real-time upgrade system for a 1 kHz control loop on QNX. A balanci
 3. **Syncs.** The old version hands over its internal state, and the new one runs on live sensor data for 200 ms.
 4. **Swaps at a tick boundary.** No tick goes without control.
 5. **Watches for 5 s.** If the robot leaves its ±6° envelope, PitStop rolls back within the same tick to the previous version, which it kept running as a warm standby.
+6. **Guards forever.** A 12° hard limit applies at all times, so a controller that grows unstable slowly, after passing the ghost lap and the watch, is still replaced in the tick it crosses the limit.
 
 ## The AI pit crew
 
@@ -48,13 +49,16 @@ The design relies on QNX behaviour that a typical Linux stack doesn't give you:
 
 | | |
 |---|---|
-| 8 upgrade and fault scenarios ([`host/smoke_test.py`](host/smoke_test.py)) | **8/8 pass**, 0 ticks without control |
-| Naive "stop, start" baseline | 1,507 ms without control, **robot falls** |
+| 10 upgrade and fault scenarios ([`host/smoke_test.py`](host/smoke_test.py)), incl. a slow drift caught by the guard | **10/10 pass**, 0 ticks without control |
+| Actuator's own count (`plantd`), fresh VM, 60 s | **0** steps on a skipped update, **0** steps with the motor cut |
+| Whole tick, timer wake → motor written, fresh VM | p99 **104 µs**, max 426 µs (deadline 1 ms) |
+| Time bomb | rolled back about 70 ms after the bad push; peak tilt about 13° |
+| Naive "stop, start" baseline, 1.5 s start-up | 1.5 s without control; robot falls in most runs |
 | Controller round trip (`MsgSend` → `MsgReply`), p99 | **16 µs** idle, **28 µs** under a CPU storm on every core |
 | Timer jitter p50 / p99 | 25–30 µs / 235–240 µs, unchanged by the CPU storm |
 | AI pit crew, fresh robot, final configuration | goal met in **6/9** runs, **0 falls**, every unsafe version rejected |
 
-Details, raw logs and caveats (QEMU on a Windows laptop isn't real-time hardware) are in [`docs/RESULTS.md`](docs/RESULTS.md).
+Details, raw logs and caveats are in [`docs/RESULTS.md`](docs/RESULTS.md). The audit of every claim, including what was wrong and fixed, is in [`docs/ANALYSIS.md`](docs/ANALYSIS.md).
 
 ## Build and run
 
@@ -68,7 +72,7 @@ Full steps are in [`docs/SETUP.md`](docs/SETUP.md). The short version, inside WS
 ```bash
 host/wsl/pitstop.sh all        # qcc build, mkqnximage, boot QEMU, deploy, start the AI pit crew
 # open http://localhost:8080 in Windows
-python3 host/smoke_test.py     # 8 scenarios against the QNX target
+python3 host/smoke_test.py     # 10 scenarios against the QNX target
 host/pitcrew/evaluate.sh 3     # repeatable AI evaluation -> docs/evidence/ai_eval.txt
 ```
 

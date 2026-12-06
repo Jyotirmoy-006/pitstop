@@ -106,6 +106,47 @@ def t_kill():
     return f"failover done, in control: {f['act']['v'] if f['act'] else 'safety net'}"
 
 
+def t_drift():
+    """A controller that passes the ghost lap and the watch, then grows unstable. Only the
+    permanent 12 deg guard can catch it (host/sim/drift_check.py: 7-11 s after takeover)."""
+    f0 = frame()
+    cmd("deploy v3_drift")
+    wait_for(lambda f: f["act"] and f["act"]["v"] == "3.0-drift" and idle(f), 30, "v3 drift promoted + watch passed")
+    t_promoted = time.time()
+    wait_for(lambda f: f.get("gd", 0) > f0.get("gd", 0), 60, "guard trip")
+    caught_after = time.time() - t_promoted
+    time.sleep(3)                      # let the standby settle the robot
+    f = frame()
+    assert not f["fallen"], "robot fell"
+    assert f["act"] and f["act"]["v"] != "3.0-drift", "drift controller still in control"
+    return (f"passed ghost lap + watch, guard tripped {caught_after:.1f} s after the watch ended, "
+            f"{f['act']['n']} v{f['act']['v']} in control, robot upright")
+
+
+def t_actuator_truth():
+    """Ground truth from plantd: steps with the motor cut while PitStop was in charge."""
+    f = frame()
+    assert f.get("pcut", 0) == 0, f"actuator saw {f['pcut']} motor-cut steps under PitStop"
+    return f"actuator: {f.get('pstale', 0)} steps on a skipped update, {f.get('pcut', 0)} motor-cut steps"
+
+
+def t_timebomb_peak():
+    """How far does the robot tilt before the time bomb is rolled back? (claim check)"""
+    rb0 = frame()["rb"]
+    cmd("deploy v3_timebomb")
+    wait_for(lambda f: f["act"] and f["act"]["v"] == "3.0-timebomb", 30, "time bomb promoted")
+    peak, t0 = 0.0, time.time()
+    while time.time() - t0 < 12:
+        f = frame()
+        peak = max(peak, abs(f["th"]) * 57.3)
+        if f["rb"] > rb0 and time.time() - t0 > 6:
+            break
+    f = wait_for(lambda f: f["rb"] > rb0 and idle(f), 20, "time-bomb rolled back")
+    assert f["act"] and f["act"]["v"] == "2.0", "v2 not back in control"
+    assert not frame()["fallen"], "robot fell"
+    return f"rolled back to v2; peak tilt seen at 30 Hz {peak:.1f} deg (simulation: about 13 deg)"
+
+
 def t_naive():
     cmd("naive balance_v2")
     f = wait_for(lambda f: f["ph"] == 0 and f["gap"] > 0, 20, "naive restart complete")
@@ -118,8 +159,10 @@ step("upgrade v1 -> v2 with 0 ticks without control", t_upgrade)
 step("v3 sign-flip rejected in ghost lap", t_reject("v3_signflip", "sign-flip"))
 step("v3 crash rejected", t_reject("v3_crash", "crash"))
 step("v3 slow rejected", t_reject("v3_slow", "slow"))
-step("v3 time-bomb rolled back", t_timebomb)
+step("v3 time-bomb rolled back (and how far it tilted)", t_timebomb_peak)
 step("kill -9 active -> same-tick failover", t_kill)
+step("v3 slow drift: passes ghost + watch, caught by the permanent guard", t_drift)
+step("actuator truth: no motor-cut steps under PitStop", t_actuator_truth)
 step("naive restart baseline", t_naive)
 cmd("reset")
 ok = all(r[0] for r in results)

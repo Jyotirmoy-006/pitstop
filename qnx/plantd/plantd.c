@@ -36,6 +36,9 @@ static float g_force;
 static float g_wind;
 static uint64_t g_steps;
 static uint64_t g_last_cmd_step;
+static int g_armed;                 /* a first command has arrived: start counting */
+static uint64_t g_stale_steps;      /* steps on a command >= 2 steps old (a control update was skipped) */
+static uint64_t g_cut_steps;        /* steps with the motor cut by the actuator watchdog */
 static float g_kick_pending;
 static unsigned g_gen;
 static cp_rng_t g_rng = { 0x9E3779B97F4A7C15ULL };
@@ -69,8 +72,20 @@ static void *physics_thread(void *arg)
         }
         pthread_mutex_lock(&g_lock);
         float f = g_force;
-        if (g_steps - g_last_cmd_step > CMD_HOLD_MS) {
+        uint64_t age = g_steps - g_last_cmd_step;
+        if (age > CMD_HOLD_MS) {
             f = 0.0f;   /* actuator watchdog: stale command -> motor off */
+        }
+        /* ground truth for "no tick without control", seen from the actuator. The two 1 kHz timers
+         * drift in phase, so one step on an old command is normal; two or more means a control
+         * update was really skipped. */
+        if (g_armed) {
+            if (age >= 2) {
+                g_stale_steps++;
+            }
+            if (age > CMD_HOLD_MS) {
+                g_cut_steps++;
+            }
         }
         g_s.thd += g_kick_pending;   /* kicks are applied at a step boundary */
         g_kick_pending = 0.0f;
@@ -99,6 +114,8 @@ static void get_status(cp_status_t *st)
     st->steps = g_steps;
     st->fallen = (uint32_t)cp_fallen(&g_s);
     st->last_cmd_age_ms = (uint32_t)(g_steps - g_last_cmd_step);
+    st->stale_steps = g_stale_steps;
+    st->cut_steps = g_cut_steps;
     pthread_mutex_unlock(&g_lock);
 }
 
@@ -137,6 +154,7 @@ static int io_devctl(resmgr_context_t *ctp, io_devctl_t *msg, RESMGR_OCB_T *ocb)
         pthread_mutex_lock(&g_lock);
         g_force = cp_clampf(v, -CP_FMAX, CP_FMAX);
         g_last_cmd_step = g_steps;
+        g_armed = 1;
         pthread_mutex_unlock(&g_lock);
         break;
     case DCMD_CARTPOLE_KICK:
@@ -187,13 +205,15 @@ static int io_read(resmgr_context_t *ctp, io_read_t *msg, RESMGR_OCB_T *ocb)
     }
     cp_status_t st;
     get_status(&st);
-    char buf[256];
+    char buf[384];
     int len = snprintf(buf, sizeof(buf),
                        "x=%+.3f m  v=%+.3f m/s  tilt=%+.2f deg  rate=%+.2f deg/s\n"
-                       "force=%+.2f N  steps=%llu  cmd_age=%u ms  %s\n",
+                       "force=%+.2f N  steps=%llu  cmd_age=%u ms  %s\n"
+                       "actuator: %llu steps on a skipped update, %llu steps with the motor cut\n",
                        st.s.x, st.s.xd, st.s.th * 57.29578f, st.s.thd * 57.29578f,
                        st.force, (unsigned long long)st.steps, st.last_cmd_age_ms,
-                       st.fallen ? "FALLEN" : "upright");
+                       st.fallen ? "FALLEN" : "upright",
+                       (unsigned long long)st.stale_steps, (unsigned long long)st.cut_steps);
     size_t n = (size_t)len < msg->i.nbytes ? (size_t)len : msg->i.nbytes;
     ocb->offset += (off_t)n;
     MsgReply(ctp->rcvid, (long)n, buf, n);

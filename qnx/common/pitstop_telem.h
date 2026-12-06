@@ -55,6 +55,13 @@ typedef struct {
     uint32_t failovers;
     uint32_t rollbacks;
     uint32_t uncontrolled_ticks; /* ticks on which no controller of any kind produced a force */
+    uint32_t guards;             /* permanent hard-limit trips (outside the watch window)       */
+    uint64_t plant_stale;        /* actuator steps on a skipped update while PitStop was in charge */
+    uint64_t plant_cut;          /* actuator steps with the motor cut while PitStop was in charge  */
+    float force_peak;            /* max |force| over the last 1000 ticks (true 1 kHz peak)       */
+    float loop_p99_us;           /* whole tick, timer wake -> motor command written: p99 / max   */
+    float loop_max_us;           /* over the last 1000 ticks. The real deadline is this < 1 ms.  */
+    float pad3;
     uint32_t has_active;
     uint32_t has_standby;
     uint32_t safety_on;

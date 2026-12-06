@@ -19,6 +19,9 @@
 #define FAULT_SLOW     2
 #define FAULT_SIGNFLIP 3
 #define FAULT_TIMEBOMB 4
+#define FAULT_DRIFT    5   /* v1 + far too much integral action: passes the 3 s ghost lap and the
+                            * 5 s watch, then swings wider and wider (host/sim/drift_check.py:
+                            * first crosses 12 deg after 7-11 s). Only the permanent guard catches it. */
 
 #ifndef FAULT
 #error "build with -DFAULT=<n>"
@@ -49,6 +52,12 @@ static float compute(const pit_compute_msg_t *m, void *u)
     s.th = -s.th;                        /* sensor axis convention changed, nobody noticed */
     s.thd = -s.thd;
     return v2_compute(&s);
+#elif FAULT == FAULT_DRIFT
+    static float z;
+    z = cp_clampf(z + m->s.x * CP_DT, -5.0f, 5.0f);   /* integrates on every call, like a real one */
+    const cp_state_t *s = &m->s;
+    return cp_clampf(0.9950f * s->x + 2.3625f * s->xd + 33.4247f * s->th + 8.4382f * s->thd + 4.0f * z,
+                     -CP_FMAX, CP_FMAX);
 #elif FAULT == FAULT_TIMEBOMB
     if (m->flags & PIT_F_INCONTROL) {
         incontrol_ticks++;
@@ -66,6 +75,8 @@ static float compute(const pit_compute_msg_t *m, void *u)
 #define VERSION "3.0-slow"
 #elif FAULT == FAULT_SIGNFLIP
 #define VERSION "3.0-signflip"
+#elif FAULT == FAULT_DRIFT
+#define VERSION "3.0-drift"
 #else
 #define VERSION "3.0-timebomb"
 #endif

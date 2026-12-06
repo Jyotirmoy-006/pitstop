@@ -15,5 +15,5 @@ python3 -u "$REPO/host/smoke_test.py" http://127.0.0.1:8080
 rc=$?
 echo
 echo "=== QNX event log (selected) ==="
-bash "$H/pitstop.sh" ssh "grep -E 'REJECTED|ROLLBACK|PROMOTED|DIED|naive|confirmed' /data/pitstop/pitstopd.log"
+bash "$H/pitstop.sh" ssh "grep -E 'REJECTED|ROLLBACK|GUARD|PROMOTED|DIED|naive|confirmed' /data/pitstop/pitstopd.log"
 exit $rc

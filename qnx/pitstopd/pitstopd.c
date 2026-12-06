@@ -56,6 +56,10 @@ extern char **environ;
 #define WATCH_MS         5000
 #define REG_TIMEOUT_MS   8000
 #define ENVELOPE_RAD     0.10472f   /* 6 deg: leaving this during watch triggers rollback */
+#define GUARD_GRACE      2000       /* ticks after a change of controller before the guard arms */
+#define GUARD_RAD        0.20944f   /* 12 deg: permanent hard limit, also after the watch ends.
+                                     * A standard 0.8 rad/s push peaks at 4-7 deg, so only an
+                                     * unstable controller (or repeated hard pushes) gets here. */
 #define GHOST_MAX_RAD    0.20944f   /* 12 deg: ghost lap fails above this                 */
 #define GHOST_MAX_MISSES 5
 #define SYNC_MAX_MISSES  2
@@ -63,7 +67,7 @@ extern char **environ;
 #define DETACH_DELAY     20     /* ticks between kill and ConnectDetach (live may hold coid) */
 #define LAT_WIN          1000
 #define LAT_BIN_US       2.0f
-#define LAT_BINS         201
+#define LAT_BINS         501        /* 2 us bins up to 1 ms (the whole tick deadline) */
 #define JH_BIN_US        5.0f   /* cumulative timer-jitter histogram: 0..5 ms in 5 us bins */
 #define JH_BINS          1001
 
@@ -89,7 +93,8 @@ static struct {
     uint64_t phase_tick;           /* tick at which the phase began */
     int safety_on;
     uint64_t watch_until;          /* live thread: rollback window end tick */
-    uint32_t rollbacks, failovers;
+    uint32_t rollbacks, failovers, guards;
+    uint64_t guard_from;           /* guard armed from this tick on (grace after a takeover) */
     pid_t hog_pid;
     unsigned init_ms_default;
     uint64_t naive_t0;
@@ -309,12 +314,22 @@ static void *live_thread(void *arg)
     uint64_t jh_n = 0;
     uint32_t stalls = 0;
     float jp50 = 0, jp99 = 0, jp999 = 0, jmax_all = 0;
+    uint64_t prev_stale = 0, prev_cut = 0, plant_stale = 0, plant_cut = 0;
+    int have_prev_plant = 0;
+    static float fwin[LAT_WIN];
+    float fpeak = 0;
+    static uint16_t busy_win[LAT_WIN];
+    static uint32_t busy_hist[LAT_BINS];
+    static float bwin[LAT_WIN];
+    busy_hist[0] = LAT_WIN;
+    float lp99 = 0, lmax = 0;
     uint64_t t0_ns = rt_now_ns();
 
     for (;;) {
         if (rt_timer_wait(chid) == -1) {
             continue;
         }
+        uint64_t c_wake = ClockCycles();
         uint64_t now_ns = rt_now_ns();
         float jitter = last_ns ? fabsf((float)(now_ns - last_ns) / 1000.0f - 1000.0f) : 0.0f;
         last_ns = now_ns;
@@ -354,6 +369,7 @@ static void *live_thread(void *arg)
                 if (dead || a->live_consec_miss >= 3) {
                     /* same tick failover: standby first, else safety net */
                     pthread_mutex_lock(&g.lock);
+                    g.guard_from = cur_tick + GUARD_GRACE;
                     if (g.active == a) {
                         g.active = sb;
                         g.standby = NULL;
@@ -378,21 +394,40 @@ static void *live_thread(void *arg)
             src = SRC_SAFETY;
         }
 
-        /* ---- post-promotion watch: leave the envelope -> roll back this tick ---- */
-        if (watching && src == SRC_ACTIVE && fabsf(st.s.th) > ENVELOPE_RAD) {
+        /* ---- runtime assurance, two layers, both acting in this tick:
+         *   watch : for 5 s after a promotion, leaving the +-6 deg envelope rolls back
+         *   guard : at all times, crossing the 12 deg hard limit hands over to the standby
+         *           (a slow instability can pass the ghost lap and the watch, then grow) ---- */
+        int roll = watching && src == SRC_ACTIVE && fabsf(st.s.th) > ENVELOPE_RAD;
+        /* the guard holds off for GUARD_GRACE ticks after any change of controller: one that has
+         * just taken over a tilted robot (after a rollback the pole keeps leaning to ~13 deg while
+         * it recovers) must not be blamed for the state it inherited */
+        int guard = !watching && src == SRC_ACTIVE && tick >= g.guard_from && fabsf(st.s.th) > GUARD_RAD;
+        if (roll || guard) {
             pthread_mutex_lock(&g.lock);
+            g.guard_from = cur_tick + GUARD_GRACE;
             ctl_t *bad = g.active;
             g.active = g.standby;
             g.standby = NULL;
             g.watch_until = 0;
-            g.rollbacks++;
+            if (roll) {
+                g.rollbacks++;
+            } else {
+                g.guards++;
+            }
             doom_locked(bad);
             ctl_t *back = g.active;
             pthread_mutex_unlock(&g.lock);
             char lb2[64];
-            ev(EV_BAD, "ROLLBACK: %s left the envelope (tilt %.1f deg) -> %s back in control at tick %llu",
-               ctl_label(bad, lb, sizeof(lb)), st.s.th * 57.29578f,
-               ctl_label(back, lb2, sizeof(lb2)), (unsigned long long)tick);
+            if (roll) {
+                ev(EV_BAD, "ROLLBACK: %s left the envelope (tilt %.1f deg) -> %s back in control at tick %llu",
+                   ctl_label(bad, lb, sizeof(lb)), st.s.th * 57.29578f,
+                   ctl_label(back, lb2, sizeof(lb2)), (unsigned long long)tick);
+            } else {
+                ev(EV_BAD, "GUARD: %s drove the robot to %.1f deg after its watch (hard limit %.0f) -> %s took over at tick %llu",
+                   ctl_label(bad, lb, sizeof(lb)), st.s.th * 57.29578f, GUARD_RAD * 57.29578f,
+                   ctl_label(back, lb2, sizeof(lb2)), (unsigned long long)tick);
+            }
             u = NAN;
             if (back && ctl_call(back, PIT_F_LIVE | PIT_F_INCONTROL, t, &st.s, &u, &lat) == 0) {
                 src = SRC_STANDBY;
@@ -402,9 +437,29 @@ static void *live_thread(void *arg)
             }
         }
 
+        /* ---- actuator-side truth: what plantd saw since the last tick, while PitStop was in charge ---- */
+        if (have_prev_plant && st.stale_steps >= prev_stale && st.cut_steps >= prev_cut && safety) {
+            plant_stale += st.stale_steps - prev_stale;
+            plant_cut += st.cut_steps - prev_cut;
+        }
+        prev_stale = st.stale_steps;
+        prev_cut = st.cut_steps;
+        have_prev_plant = 1;
+
         if (isfinite(u)) {
             plant_set(cp_clampf(u, -CP_FMAX, CP_FMAX));
-        } else if (safety) {
+        }
+        /* whole-tick busy time: read sensors + controller + any failover + write motor */
+        float busy = rt_cyc_to_us(ClockCycles() - c_wake, cps);
+        unsigned bb = (unsigned)(busy / LAT_BIN_US);
+        if (bb >= LAT_BINS) {
+            bb = LAT_BINS - 1;
+        }
+        busy_hist[busy_win[wi]]--;
+        busy_win[wi] = (uint16_t)bb;
+        busy_hist[bb]++;
+        bwin[wi] = busy;
+        if (!isfinite(u) && safety) {
             uncontrolled++;     /* measured, not assumed: PitStop was in charge and nobody drove the motor */
         }
         /* with the safety net off (the deliberate "naive restart" baseline) gaps are the point of
@@ -444,6 +499,7 @@ static void *live_thread(void *arg)
         lat_win[wi] = (uint16_t)bin;
         lat_hist[bin]++;
         jit_win[wi] = jitter;
+        fwin[wi] = isfinite(u) ? fabsf(u) : 0.0f;
         wi = (wi + 1) % LAT_WIN;
         if (tick % 100 == 0) {
             unsigned acc = 0, b = 0;
@@ -461,10 +517,26 @@ static void *live_thread(void *arg)
                     break;
                 }
             }
+            unsigned bacc = 0, bbin = 0;
+            for (bbin = 0; bbin < LAT_BINS; bbin++) {
+                bacc += busy_hist[bbin];
+                if (bacc >= LAT_WIN * 99 / 100) {
+                    break;
+                }
+            }
+            lp99 = (float)(bbin + 1) * LAT_BIN_US;
+            lmax = 0;
             jitmax = 0;
+            fpeak = 0;
             for (unsigned i = 0; i < LAT_WIN; i++) {
+                if (bwin[i] > lmax) {
+                    lmax = bwin[i];
+                }
                 if (jit_win[i] > jitmax) {
                     jitmax = jit_win[i];
+                }
+                if (fwin[i] > fpeak) {
+                    fpeak = fwin[i];
                 }
             }
         }
@@ -493,6 +565,12 @@ static void *live_thread(void *arg)
         L->failovers = g.failovers;
         L->rollbacks = g.rollbacks;
         L->uncontrolled_ticks = uncontrolled;
+        L->guards = g.guards;
+        L->plant_stale = plant_stale;
+        L->plant_cut = plant_cut;
+        L->force_peak = fpeak;
+        L->loop_p99_us = lp99;
+        L->loop_max_us = lmax;
         L->has_active = g.active != NULL;
         L->has_standby = g.standby != NULL;
         if (g.active) ctl_to_telem(g.active, &L->active);
@@ -849,6 +927,7 @@ static void *shadow_thread(void *arg)
                 ctl_label(cand, nw, sizeof(nw));
                 pthread_mutex_lock(&g.lock);
                 doom_locked(g.standby);             /* the version before last retires */
+                g.guard_from = cur_tick + GUARD_GRACE;
                 g.standby = g.active;               /* previous version stays warm for rollback */
                 g.active = g.cand;
                 g.cand = NULL;
@@ -887,6 +966,7 @@ static void *shadow_thread(void *arg)
 
         case PH_NAIVE:
             if (cand->coid >= 0) {
+            g.guard_from = cur_tick + GUARD_GRACE;
                 pthread_mutex_lock(&g.lock);
                 g.active = g.cand;
                 g.cand = NULL;
@@ -981,7 +1061,8 @@ static int io_read(resmgr_context_t *ctp, io_read_t *msg, RESMGR_OCB_T *ocb)
         "  active    %s\n  standby   %s\n  candidate %s\n  phase     %s\n"
         "  robot     tilt %+.2f deg  x %+.3f m  force %+.2f N  %s\n"
         "  live loop jitter max %.1f us | MsgSend p99 %.1f us max %.1f us | misses %u\n"
-        "  history   promotions %u  rejects %u  rollbacks %u  failovers %u  safety-net %s\n",
+        "  history   promotions %u  rejects %u  rollbacks %u  guard trips %u  failovers %u  safety-net %s\n"
+        "  actuator  %llu steps on a skipped update, %llu steps with the motor cut (while PitStop in charge)\n",
         (unsigned long long)L->tick, L->t,
         g.active ? ctl_label(g.active, a, sizeof(a)) : "safety-net (built-in)",
         g.standby ? ctl_label(g.standby, b, sizeof(b)) : "-",
@@ -989,7 +1070,8 @@ static int io_read(resmgr_context_t *ctp, io_read_t *msg, RESMGR_OCB_T *ocb)
         phase_name[g.phase],
         L->s.th * 57.29578f, L->s.x, L->force, L->fallen ? "FALLEN" : "upright",
         L->jitter_max_us, L->lat_p99_us, L->lat_max_us, L->misses_total,
-        T->sh.promotions, T->sh.rejects, g.rollbacks, g.failovers, g.safety_on ? "armed" : "OFF");
+        T->sh.promotions, T->sh.rejects, g.rollbacks, g.guards, g.failovers, g.safety_on ? "armed" : "OFF",
+        (unsigned long long)L->plant_stale, (unsigned long long)L->plant_cut);
     pthread_mutex_unlock(&g.lock);
     if (len > (int)sizeof(buf)) {
         len = sizeof(buf);

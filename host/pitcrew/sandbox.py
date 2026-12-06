@@ -99,9 +99,19 @@ def violations(body):
         if msg not in errs:
             errs.append(msg)
 
+    depth = 0
     for i, (kind, val, pos) in enumerate(toks):
         ln = line_of(body, pos)
         prev, nxt = _tok(toks, i - 1), _tok(toks, i + 1)
+        # a '}' that would close the function body lets code escape to file scope: refuse it
+        if val == "{":
+            depth += 1
+        elif val == "}":
+            depth -= 1
+            if depth < 0:
+                bad(f"line {ln}: '}}' closes the function body (code must stay inside ai_compute)")
+                depth = 0
+                continue
         if kind == "pp":
             bad(f"line {ln}: preprocessor directive not allowed")
             continue

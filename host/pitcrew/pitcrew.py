@@ -243,7 +243,9 @@ class Target:
                 raise RuntimeError("no telemetry during kick test")
             out = [dt for dt, f in fr if abs(f["th"]) * 57.29578 > band_deg]
             runs.append({
-                "peak_force": max(abs(f["f"]) for _, f in fr),
+                # fpk is pitstopd's 1 kHz peak over the last second; sampling the 30 Hz frames
+                # instead under-reads the peak by ~9% on average (host/sim/reality_checks.py)
+                "peak_force": max(f.get("fpk", abs(f["f"])) for _, f in fr),
                 "recovery_s": max(out) if out else 0.0,
                 "max_tilt_deg": max(abs(f["th"]) for _, f in fr) * 57.29578,
                 "fallen": any(f["fallen"] for _, f in fr),

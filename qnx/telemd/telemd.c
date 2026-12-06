@@ -458,12 +458,14 @@ static size_t build_frame(char *o, size_t cap, uint64_t *ev_seen)
         "\"f\":%.3f,\"fallen\":%u,\"src\":%d,\"jit\":%.1f,\"jitmax\":%.1f,\"lat\":%.1f,"
         "\"p99\":%.1f,\"latmax\":%.1f,\"miss\":%u,\"fo\":%u,\"rb\":%u,\"safety\":%u,"
         "\"watch\":%u,\"wp\":%.3f,\"unc\":%u,"
-        "\"jp50\":%.0f,\"jp99\":%.0f,\"jp999\":%.0f,\"jall\":%.0f,\"stalls\":%u,\"act\":",
+        "\"jp50\":%.0f,\"jp99\":%.0f,\"jp999\":%.0f,\"jall\":%.0f,\"stalls\":%u,"
+        "\"gd\":%u,\"pstale\":%llu,\"pcut\":%llu,\"fpk\":%.2f,\"lp99\":%.0f,\"lmax\":%.0f,\"act\":",
         (unsigned long long)L.tick, L.t, L.s.x, L.s.xd, L.s.th, L.s.thd, L.force, L.fallen,
         L.source, L.jitter_us, L.jitter_max_us, L.lat_us, L.lat_p99_us, L.lat_max_us,
         L.misses_total, L.failovers, L.rollbacks, L.safety_on, L.watch, L.watch_progress,
         L.uncontrolled_ticks, L.jit_p50_us, L.jit_p99_us, L.jit_p999_us, L.jit_all_max_us,
-        L.stalls);
+        L.stalls, L.guards, (unsigned long long)L.plant_stale, (unsigned long long)L.plant_cut,
+        L.force_peak, L.loop_p99_us, L.loop_max_us);
     n += json_ctl(o + n, cap - n, (int)L.has_active, &L.active);
     n += (size_t)snprintf(o + n, cap - n, ",\"sb\":");
     n += json_ctl(o + n, cap - n, (int)L.has_standby, &L.standby);

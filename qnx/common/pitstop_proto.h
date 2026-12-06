@@ -69,6 +69,9 @@ typedef struct {
     uint64_t steps;       /* physics steps since reset */
     uint32_t fallen;
     uint32_t last_cmd_age_ms;
+    /* ground truth from the actuator side, counted by plantd itself once commands have started */
+    uint64_t stale_steps; /* physics steps that ran on a command older than one period */
+    uint64_t cut_steps;   /* physics steps with the motor cut (no command for > 20 ms) */
 } cp_status_t;
 
 #define DCMD_CARTPOLE_GET    __DIOF(_DCMD_MISC, 0x31, cp_status_t)

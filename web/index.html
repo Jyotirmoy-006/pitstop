@@ -246,11 +246,11 @@
     <section class="plate">
       <h2>Real-time evidence <span class="sub">measured on the QNX target</span></h2>
       <div class="stats">
-        <div class="stat" id="s-unc"><div class="n">–</div><div class="l">ticks without control under PitStop</div></div>
+        <div class="stat" id="s-unc"><div class="n">–</div><div class="l" id="s-unc-l">ticks without control under PitStop</div></div>
         <div class="stat" id="s-miss"><div class="n">–</div><div class="l">late answers, covered in the same tick</div></div>
         <div class="stat" id="s-p99"><div class="n">–</div><div class="l">controller MsgSend p99, µs (budget 300)</div></div>
         <div class="stat" id="s-jit"><div class="n">–</div><div class="l" id="s-jit-l">timer jitter p99, µs</div></div>
-        <div class="stat" id="s-hist" style="grid-column: 1 / -1"><div class="n">–</div><div class="l">promoted · rejected · rolled back · failovers</div></div>
+        <div class="stat" id="s-hist" style="grid-column: 1 / -1"><div class="n">–</div><div class="l">promoted · rejected · rolled back · guard trips · failovers</div></div>
       </div>
       <canvas id="lat"></canvas>
     </section>
@@ -268,6 +268,7 @@
         <button class="key bad" data-cmd="deploy v3_crash">v3 crash</button>
         <button class="key bad" data-cmd="deploy v3_slow">v3 slow</button>
         <button class="key bad" data-cmd="deploy v3_timebomb">v3 time-bomb</button>
+        <button class="key bad" data-cmd="deploy v3_drift">v3 slow drift</button>
       </div>
       <div class="bay2"><span class="label"><span class="num">3</span>Chaos</span>
         <button class="key bad" data-cmd="kill active">kill -9 active</button>
@@ -277,7 +278,7 @@
         <button class="key info" id="btn-wind">side wind</button>
       </div>
       <div class="bay2"><span class="label"><span class="num">4</span>Baseline</span>
-        <button class="key warn" data-cmd="naive balance_v2">naive restart → v2</button>
+        <button class="key warn" data-cmd="naive balance_v2">naive restart → v2 (1.5 s start-up)</button>
         <button class="key" data-cmd="reset">reset robot</button>
       </div>
     </div>
@@ -413,6 +414,7 @@ const BANNERS = [
   [/^PROMOTED (.+?) at tick (\d+)/, 1, (m) => ["PROMOTED", `${m[1]} took over at tick ${m[2]} · 0 ticks without control`]],
   [/^REJECTED (.+?): (.+?)\. Robot never noticed/, 3, (m) => ["REJECTED", `${m[1]}: ${m[2]}. The robot never noticed.`]],
   [/^ROLLBACK: (.+?) left the envelope/, 2, (m) => ["ROLLBACK", `${m[1]} left the ±6° envelope · previous version back in the same tick`]],
+  [/^GUARD: (.+?) drove the robot to (-?[\d.]+) deg/, 3, (m) => ["GUARD", `${m[1]} reached ${m[2]}° after its watch · hard limit 12°, standby took over`]],
   [/^(.+?) DIED at tick (\d+)/, 2, (m) => ["FAILOVER", `${m[1]} died · standby took over in the same tick`]],
   [/missed 3 deadlines/, 2, () => ["FAILOVER", "active controller missed 3 deadlines · standby took over"]],
   [/robot had NO controller for (\d+) ms -> it fell/, 3, (m) => ["ROBOT DOWN", `naive restart: ${m[1]} ms without a controller`]],
@@ -500,13 +502,16 @@ function updatePanels() {
   });
 
   const unc = s.unc === undefined ? 0 : s.unc;
-  stat("#s-unc", unc, unc === 0);
+  // the actuator's own count: plantd saw a skipped control update or a cut motor (ground truth)
+  const pc = s.pcut || 0, ps = s.pstale || 0;
+  stat("#s-unc", unc, unc === 0 && pc === 0);
+  $("#s-unc-l").textContent = `ticks without control · actuator saw ${ps} skipped updates, ${pc} motor-cut steps`;
   stat("#s-miss", s.miss, s.miss === 0, unc === 0);
   stat("#s-p99", s.p99.toFixed(0), s.p99 < 300);
   // green < 250 us; amber while the tick still lands inside its 1 ms period; red beyond that
   stat("#s-jit", (s.jp99 || 0).toFixed(0), (s.jp99 || 0) < 250, (s.jp99 || 0) < 1000);
-  $("#s-jit-l").textContent = `timer jitter p99, µs · worst ${(s.jall || 0).toFixed(0)}, ${s.stalls || 0} host stalls`;
-  $("#s-hist .n").textContent = `${s.prom} · ${s.rej} · ${s.rb} · ${s.fo}`;
+  $("#s-jit-l").textContent = `timer jitter p99, µs · worst ${(s.jall || 0).toFixed(0)} · ${s.stalls || 0} ticks >0.5 ms off schedule`;
+  $("#s-hist .n").textContent = `${s.prom} · ${s.rej} · ${s.rb} · ${s.gd || 0} · ${s.fo}`;
   $("#btn-load").classList.toggle("on", !!s.load);
   $("#btn-load").textContent = s.load ? "CPU storm: ON" : "CPU storm";
   $("#btn-wind").classList.toggle("on", windOn);

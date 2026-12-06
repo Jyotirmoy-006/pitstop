@@ -1,5 +1,7 @@
 # Results on QNX OS 8.0
 
+> See also [`ANALYSIS.md`](ANALYSIS.md): the audit of every claim, the corrections, and the bugs it found.
+
 Measured 5 Dec 2026 on the setup a judge can reproduce:
 
 - **Target:** QNX OS 8.0.0 x86_64, image built with `mkqnximage --type=qemu`, booted in QEMU 8.2.2 with KVM, 4 vCPUs, 2 GB RAM.
