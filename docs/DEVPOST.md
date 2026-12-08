@@ -22,9 +22,9 @@ Machines that need active control can't be switched off to update: a balancing r
 
 PitStop is an upgrade system for a 1 kHz control loop on QNX 8.0. A balancing robot (a cart-pole physics model behind a QNX resource manager) keeps running while you deploy a new controller. Every update goes through the same gates:
 
-1. **Ghost lap.** The new version drives a digital twin, forked from the robot's current state, through 24 s of kicks, side wind and sensor noise. It runs at 4× speed on spare CPUs, and the candidate gets no signal that it is being tested.
+1. **Ghost lap.** The new version drives a digital twin, forked from the robot's current state, through 24 s of kicks, side wind and sensor noise. It runs at 4× speed on spare CPUs. Test calls carry the same fields as live ones, so no flag tells the candidate it is being tested (timing could still give it away).
 2. **Sync.** It takes over the old version's internal state and runs on live data for 200 ms. More than 2 late answers, or a crash, and it's rejected.
-3. **Swap.** Between two ticks of the 1 kHz loop. Every tick still gets a motor command.
+3. **Swap.** Between two ticks of the 1 kHz loop. No tick goes without a motor command during the swap.
 4. **Watch.** For 5 s, leaving ±6° rolls back, in the same tick, to the previous version, which is kept warm as a standby.
 5. **Guard.** After the watch, a 12° hard limit catches a controller that degrades slowly in service. A controller that is late too often fails over to the standby.
 
@@ -71,21 +71,23 @@ The AI pit crew, the evaluation and the simulation checks are Python on the host
   - a slowly fading controller caught by the guard;
   - a lagging one failed over;
   - `kill -9` on a controller, on PitStop itself and on the robot's driver.
-- **0 steps with the motor cut** while PitStop was in charge, counted by the robot's actuator, not by PitStop.
+- **0 steps with the motor cut** while PitStop was in charge, counted by the robot's actuator, not by PitStop. When a tick was late, the actuator held the previous command (157 such steps in the run, 0.05%). The one exception is outside that scope: while PitStop itself was being restarted by SLM, the motor was cut for 18 ms (inside the actuator's 20 ms hold), and the robot stayed up.
 - **Whole control tick, wake to motor written:** p99 88–134 µs across runs (134 µs, max 701 µs, in the latest), against the 1 ms deadline. Timer jitter p99 is 245 µs, and the worst single periods are set by host stalls in QEMU (we report them).
-- **AI pit crew:** 7 of 9 goals met in the last evaluation, and **0 falls across 104 AI-written controllers**.
+- **AI pit crew:** 7 of 9 goals met in the last evaluation (3 runs per goal, a small sample). Of 104 AI-written versions, 70 drove the robot and it fell **0 times**; the other 34 were blocked, rejected or unchanged.
 
 ## What we learned
 
 - **What a microkernel buys you.** Isolation per process, priority that follows the request, kernel-checked identity, and services that can be restarted. Each of these maps to a safety property, and on QNX they come from the OS rather than from our code.
 - **Timeouts are only as good as the server's channel flags and the clock.** `_NTO_CHF_UNBLOCK` turns a hard budget into a polite request, and QNX 8's tick-aligned timeouts make a 300 µs budget closer to 1 ms.
 - **Measure before you claim.** Several of our first claims were wrong, and the measurements, not reviews, showed it.
-- **Small language models are unreliable.** The value is in making that harmless.
+- **Small language models are unreliable.** The value is in checking every output before it drives, and in a way back when a check misses something.
+
+**Scope.** PitStop is a research prototype on a simulated robot in QEMU. The infusion pump and hospital examples describe where the problem exists; PitStop is not medical-device software and has no clinical validation.
 
 ## What's next
 
 - **Real hardware:** Raspberry Pi 5 (`make ARCH=aarch64le` builds), a real motor and IMU.
-- **A twin that differs from the plant,** so the ghost lap tests the sim-to-real gap.
+- **Hardware sim-to-real.** Offline, on 11 plants that differ from the twin, no candidate that passed the ghost lap failed (0 of 110 runs), and the dangerous ones failed every time (`docs/RESULTS.md`). The same run found a gap: the guard watches tilt, not cart position. The weak safety net drifted into the end of the track in a strong wind. Next is a cart-position guard, then a real motor.
 - **A high-resolution timer** for the call budget in the live loop, and the cause of its 3 ms worst case.
 - **A QNX security policy (`secpol`)** in place of uids.
 - **A side-by-side run on Linux PREEMPT_RT.**

@@ -41,7 +41,7 @@ print(f"[{label or 'measurement'}] {secs:.0f} s, {ticks} ticks, {len(frames)} fr
 print(f"  guest clock: {guest_s:.2f} s elapsed -> loop ran at {ticks / guest_s:.1f} Hz (target 1000)")
 print(f"  timer jitter |period-1ms| since start    : p50 {last.get('jp50', 0):.0f}  p99 {last.get('jp99', 0):.0f}"
       f"  p99.9 {last.get('jp999', 0):.0f}  max {last.get('jall', 0):.0f} us")
-print(f"  stalled ticks (period > 1.5 ms), total   : {last.get('stalls', 0)}")
+print(f"  ticks off by >0.5 ms either way, since start: {last.get('stalls', 0)}")
 print(f"  timer jitter, worst 1000-tick window max : {jit_max:8.1f} us")
 print(f"  controller MsgSend p99 / max             : {lat_p99:8.1f} / {lat_max:.1f} us (budget 300)")
 print(f"  live deadline misses (delta)             : {last['miss'] - first['miss']}")

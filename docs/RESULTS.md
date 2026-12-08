@@ -30,7 +30,7 @@ Run of 8 Dec 2026, 15:31 UTC, on a freshly booted VM ([`evidence/smoke_test.txt`
 | Actuator truth (`plantd`'s own count while PitStop was in charge, whole run) | 157 steps on a skipped update (a held command, about 0.05% of the run), **0 steps with the motor cut** |
 | `kill -9` on `pitstopd` itself | **SLM restarted it**; the motor was cut for 18 ms, inside `plantd`'s 20 ms hold of the last force, and the robot stayed up; v2 redeployed through the ghost lap |
 | `kill -9` on `plantd` (the robot's driver) | **SLM restarted it**; the live loop reconnected; v2 still in control |
-| Naive restart (stop old, start new, 1.5 s start-up) | **1,505 ms without control.** In this run the robot stayed up. It fell in 4 of our last 7 runs on QNX, and in 15 of 20 simulated runs |
+| Naive restart (stop old, start new, 1.5 s start-up) | **1,505 ms without control. In this run the robot fell** (`fallen=True`). It fell in 4 of our last 7 runs on QNX, and in 15 of 20 simulated runs. The step passes either way: it checks the gap, not the fall |
 
 **16 of 16 pass.** The event log written by `pitstopd` on the target is in [`evidence/pitstopd_events.log`](evidence/pitstopd_events.log).
 
@@ -49,11 +49,14 @@ Run of 8 Dec 2026, 15:37 UTC, on a freshly booted VM ([`evidence/timing.txt`](ev
 |---|---|---|
 | Loop rate (guest clock) | 1000.0 Hz | 998.7 Hz |
 | Timer jitter, abs(period − 1 ms), p50 / p99 / p99.9 | 30 / 245 / 470 µs | 25 / 235 / 510 µs |
-| Worst single period | 1.5 ms | 8.5 ms |
+| Largest deviation from 1 ms (that is, a period of 2.5 ms and 9.5 ms) | 1.5 ms | 8.5 ms |
+| Ticks off by more than 0.5 ms, either way, counted since start (the storm column includes the idle 67) | 67 | 160 |
 | Controller round trip (`MsgSend` to `MsgReply`), p99 / max | 52 / 1,002 µs | 38 / 1,002 µs |
-| Controller answers later than the budget | 0 | 0 |
+| Calls stopped by the kernel timeout (`ETIMEDOUT`) | 0 | 0 |
 | Ticks without a motor command | 0 | 0 |
 | Max tilt | 1.22° | 1.44° |
+
+The 1,002 µs round-trip maximum and the 0 timeouts are both true. The 300 µs budget is a `TimerTimeout` that QNX 8.0 can only fire at the next 1 ms clock tick, so a call can exceed 300 µs without being stopped. Calls slower than the budget are therefore counted in the round-trip numbers, not in the timeout count ([`ANALYSIS.md`](ANALYSIS.md)). The "jitter" rows measure abs(period − 1 ms), so a late tick and the short tick that catches up after it are each counted once.
 
 Whole tick, from timer wake to motor written, 60 s, v1 in control ([`evidence/whole_tick.txt`](evidence/whole_tick.txt)): **p99 134 µs, max 701 µs**, 0 skipped updates, 0 motor-cut steps. This is the work each tick does once it starts. It doesn't include how late the tick started: that is the timer jitter above.
 
@@ -97,6 +100,24 @@ What we learned building it:
 - **Telling the model what was measured matters.** Without "MEASURED ON THE LIVE ROBOT: 0.94 m from centre, GOAL NOT MET", the 7B model replied that the current controller "already has integral action, no change needed".
 - **Small models copy.** 24 of 104 answers were the current controller again, sometimes with an explanation claiming a change. A "no change" check catches these before deploying, and the dashboard labels the model's explanation as unverified.
 - **The engineering notes in the prompt must be physically correct.** They were checked in simulation first ([`host/sim/integral_check.py`](../host/sim/integral_check.py), [`host/sim/kick_check.py`](../host/sim/kick_check.py)). The twin and the QNX target agree closely: for an integral gain of 0.05 the simulator predicted 0.76 m off centre, and QNX measured 0.79 m.
+
+## When the twin is wrong (`host/sim/mismatch_check.py`, offline)
+
+The ghost lap tests on a twin that uses the same model as the plant. To see what happens when the twin is wrong, each controller from [`ghost_scenario.py`](../host/sim/ghost_scenario.py) was screened on the nominal twin and then run on 11 plants that differ from it. The variations were pole mass ±20%, pole length ±10%, cart mass +20%, cart friction, 3 ms sensor delay, 70% actuator authority, 2× sensor noise, and a combination of these. The disturbances were ones the ghost lap never uses: other kick times, and a 1.5 N wind from the other side. Each controller ran 30 s per plant with 2 seeds. The settings were fixed before the first run. This is the Python model, not a QNX measurement. Raw output: [`evidence/mismatch.txt`](evidence/mismatch.txt).
+
+| Controller | Ghost lap (nominal twin) | Failed on the 22 mismatched runs |
+|---|---|---|
+| balance v1.0, balance v2.0 | pass | 0 / 22 each |
+| 3 AI-style variants (integral, softer rate, harder gains) | pass | 0 / 22 each |
+| v3 sign-flip, v3 drift | reject | 22 / 22 each |
+| AI gentle (rate ×0.47) | reject | 2 / 22 |
+| safety net (built-in last resort, not a candidate) | pass | 14 / 22 |
+
+What this shows:
+- **No accepted candidate failed** on any mismatched plant. That is 0 of 110 runs (5 controllers × 22), including the combined plant with 70% actuator authority.
+- **Every candidate the ghost lap rejected as dangerous** failed on every plant.
+- **The softer "gentle ×0.47" candidate** stayed up in 20 of 22 runs, so its rejection was over-cautious there. But in 16 of those 20 it tilted past 12°, the live guard's hard limit, so the guard would have removed it anyway.
+- **We found a gap: the guard watches tilt, not cart position.** The safety net isn't strong enough for a 1.5 N wind. It drifted to the end of the track at about 7 s, even on the nominal plant, while staying under 6° of tilt, so the 12° guard never fired. On QNX `plantd` stops the cart at the end of the track rather than counting it as a fall. This experiment counts it as a failure. A cart-position guard is the next change to `pitstopd`.
 
 ## Caveats
 

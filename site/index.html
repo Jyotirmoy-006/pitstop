@@ -142,7 +142,7 @@ footer .wrap { display: flex; gap: 20px; flex-wrap: wrap; justify-content: space
     <div class="card stat"><div class="v grad">16/16</div><p>upgrade, fault, security and recovery scenarios pass, end to end on QNX</p></div>
     <div class="card stat"><div class="v grad">0</div><p>steps with the motor cut while PitStop was in charge, counted by the robot itself</p></div>
     <div class="card stat"><div class="v grad">134<small> µs</small></div><p>whole control tick, timer wake to motor written, 99th percentile in the latest run (88–134 µs across runs; budget 1,000 µs)</p></div>
-    <div class="card stat"><div class="v grad">0</div><p>falls across 104 AI-written controller versions; 7 of 9 goals met in the last evaluation</p></div>
+    <div class="card stat"><div class="v grad">0</div><p>falls while 70 AI-written versions drove the robot (of 104 written; the rest were blocked, rejected or unchanged); 7 of 9 goals met in the last evaluation</p></div>
   </div>
 </div></section>
 
@@ -180,7 +180,7 @@ footer .wrap { display: flex; gap: 20px; flex-wrap: wrap; justify-content: space
 <section><div class="wrap reveal">
   <div class="card honest">
     <div class="kicker" style="color:var(--amber)">What is real, and what isn't</div>
-    <p>QNX 8.0 really runs the system, in QEMU on a laptop, so the timing shows host stalls of a few milliseconds that real hardware wouldn't have. The robot is a physics simulation behind a QNX resource manager, not a motor. The digital twin uses the same model as the plant, so the ghost lap can't catch a sim-to-real gap; the watch and the guard are the backstop. PitStop is a pattern, not a certified product. Every claim is checked against the code and the target in <a href="https://github.com/Jyotirmoy-006/pitstop/blob/main/docs/ANALYSIS.md">ANALYSIS.md</a>.</p>
+    <p>QNX 8.0 really runs the system, in QEMU on a laptop, so the timing shows host stalls of a few milliseconds that real hardware wouldn't have. The robot is a physics simulation behind a QNX resource manager, not a motor. The digital twin uses the same model as the plant. In an offline test on 11 plants that differ from it, no candidate that passed the ghost lap failed (0 of 110 runs). A real machine can still differ in ways no model covers, and then the watch and the guard are the backstop. The guard watches tilt, not cart position yet. PitStop is a pattern, not a certified product. Every claim is checked against the code and the target in <a href="https://github.com/Jyotirmoy-006/pitstop/blob/main/docs/ANALYSIS.md">ANALYSIS.md</a>.</p>
   </div>
 </div></section>
 

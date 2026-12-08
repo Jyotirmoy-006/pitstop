@@ -70,7 +70,7 @@ def t_upgrade():
     cmd("deploy balance_v2")
     f = wait_for(lambda f: f["act"] and f["act"]["v"] == "2.0" and idle(f), 30, "v2 promoted + watch done")
     assert not f["fallen"], "robot fell"
-    unc = f.get("unc", 0) - f0.get("unc", 0)
+    unc = f["unc"] - f0["unc"]          # KeyError (a failed step) if the counter is missing
     assert unc == 0, f"{unc} ticks without any controller"
     return (f"v2 active, standby v{f['sb']['v'] if f['sb'] else '-'}, 0 ticks without control, "
             f"{f['miss'] - f0['miss']} late answers covered by fallback")
@@ -149,8 +149,9 @@ def t_lag():
 def t_actuator_truth():
     """Ground truth from plantd: steps with the motor cut while PitStop was in charge."""
     f = frame()
-    assert f.get("pcut", 0) == 0, f"actuator saw {f['pcut']} motor-cut steps under PitStop"
-    return f"actuator: {f.get('pstale', 0)} steps on a skipped update, {f.get('pcut', 0)} motor-cut steps"
+    assert "pcut" in f and "pstale" in f, "telemetry is missing the actuator's counters"
+    assert f["pcut"] == 0, f"actuator saw {f['pcut']} motor-cut steps under PitStop"
+    return f"actuator: {f['pstale']} steps on a skipped update, {f['pcut']} motor-cut steps"
 
 
 def t_timebomb_peak():
@@ -230,14 +231,14 @@ def t_supervisor():
     safety net and redeploys the last good controller through the full pipeline. plantd's own
     count shows how long the motor was cut while no supervisor was running."""
     f0 = frame()
-    cut0 = f0.get("pcutall", 0)
+    cut0 = f0["pcutall"]
     cmd("crash")
     t0 = time.time()
     f = wait_for(lambda f: recent(f, "RECOVERED"), 20, "pitstopd restarted by SLM")
     back = time.time() - t0
     f = wait_for(lambda f: f["act"] and f["act"]["v"] == "2.0" and idle(f), 45,
                  "last good controller redeployed")
-    cut = f.get("pcutall", 0) - cut0
+    cut = f["pcutall"] - cut0
     assert not f["fallen"], f"robot fell (motor cut for {cut} ms)"
     return (f"SLM restarted pitstopd (seen after {back:.1f} s); motor cut for {cut} ms meanwhile; "
             f"robot stayed up; v{f['act']['v']} redeployed through the ghost lap")

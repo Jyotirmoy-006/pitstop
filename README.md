@@ -31,9 +31,9 @@ PitStop is an upgrade system for a 1 kHz control loop on QNX. A balancing robot 
    - a harder kick;
    - a quiet settle that checks for growing oscillation.
 
-   It sees the twin through noisy sensors. The twin is a simulation, so PitStop runs it at 4× real time on spare CPUs: about 6 s on the wall clock, without disturbing the live loop. The candidate can't tell these calls from the ones that drive the robot: every call carries the same fields.
+   It sees the twin through noisy sensors. The twin is a simulation, so PitStop runs it at 4× real time on spare CPUs: about 6 s on the wall clock, without disturbing the live loop. Every call carries the same fields as a live call, so a candidate can't simply check a flag to behave well only in the test. It could still notice timing and disturbance differences ([`SECURITY.md`](docs/SECURITY.md)).
 3. **Syncs.** The old version hands over its internal state, and the new one runs on live sensor data for 200 ms. It is rejected if it crashes or is late more than twice. Its answers don't have to match the old version's: a better controller answers differently by design, by several newtons (see [`host/sim/sync_gate_check.py`](host/sim/sync_gate_check.py)). So PitStop reports the gap instead of gating on it.
-4. **Swaps at a tick boundary.** Every tick still gets a motor command.
+4. **Swaps at a tick boundary.** No tick goes without a motor command during the swap.
 5. **Watches for 5 s.** If the robot leaves its ±6° envelope, PitStop rolls back in the same tick to the previous version, which it kept running as a warm standby. The pole still peaks at about 13° after a full-force bad push, but the robot recovers.
 6. **Guards while in charge.** After the watch, a 12° hard limit stays on for as long as the controller is in charge. It pauses for 2 s after any change of controller, so a controller isn't blamed for a tilt it inherited. A controller that degrades slowly is replaced in the tick it crosses the limit. `v3_wear`, which passes every test and then fades, is caught this way on QNX.
 
@@ -67,9 +67,9 @@ goal ─► model writes C ─► sandbox ─► qcc for QNX ─► ghost lap �
   | Safe, but missed the goal | 42 |
   | Met the goal | 28 |
 
-- **Safety:** the robot fell **0 times** while any of them was measured.
+- **Safety:** 70 of the 104 drove the robot (the 42 + 28 rows); the robot fell **0 times** while they were measured. The other 34 never reached the motor. These are development runs with repeated prompts and similar code, so they are not independent trials.
 
-Small local models are unreliable; PitStop makes that harmless.
+Small local models are unreliable: a third of these outputs were blocked, rejected or unchanged, and most of the ones that ran missed their goal. PitStop kept the rejected ones off the motor.
 
 ## Why QNX
 
@@ -93,14 +93,15 @@ The design relies on QNX behaviour that a typical Linux stack doesn't give you:
 | End-to-end test ([`host/smoke_test.py`](host/smoke_test.py)): 14 upgrade, fault, security and recovery scenarios plus 2 checks | **16/16 pass** ([`smoke_test.txt`](docs/evidence/smoke_test.txt)) |
 | Bad releases | sign-flip, crash, slow and drift **rejected in the ghost lap**; time bomb **rolled back** by the watch; wear **caught by the guard**; lag **failed over** on its miss rate |
 | A controller that goes around PitStop (`v3_rogue`) | its HTTP command is **refused by telemd**, its open of the actuator is **refused by QNX**, and it is **rejected** |
-| Actuator's own count (`plantd`) while PitStop was in charge | **0 steps with the motor cut** in every run. Skipped updates (last command held): 0 in 60 s of steady control, 105 over the whole 16-scenario run |
+| Actuator's own count (`plantd`) while PitStop was in charge | **0 steps with the motor cut** in every run. Skipped updates (last command held): 0 in 60 s of steady control, 157 over the whole 16-scenario run |
 | `kill -9` on `pitstopd`, 6 times | **SLM restarted it** within 0.1 s; motor cut for 0 ms each time; no falls. In the 16-scenario run: 18 ms of cut, robot stayed up ([`restarts.txt`](docs/evidence/restarts.txt)) |
 | `kill -9` on `plantd`, 6 times | SLM restarted it; the live loop reconnected within 0.1 s; no falls |
 | Whole tick, timer wake → motor written, 60 s ([`whole_tick.txt`](docs/evidence/whole_tick.txt)) | p99 **134 µs**, max 701 µs (deadline 1 ms); 88–134 µs p99 across runs. This doesn't include how late the tick started: see timer jitter |
 | Timer jitter, abs(period − 1 ms), p50 / p99 | 30 / 245 µs idle, 25 / 235 µs under a CPU storm on every core |
 | Timer jitter, worst single period | 1.5 ms idle and 8.5 ms under the storm. Across runs: 1.2–23 ms. This is QEMU on a laptop, not real-time hardware: see the caveats in [`docs/RESULTS.md`](docs/RESULTS.md) |
 | Controller round trip (`MsgSend` → `MsgReply`), p99 | **52 µs** idle, **38 µs** under the storm |
-| AI pit crew | goal met in **7/9** runs; **0 falls** across 104 AI-written versions |
+| AI pit crew | goal met in **7/9** runs; 104 AI-written versions, 70 of them drove the robot, **0 falls** |
+| Twin ≠ plant, offline ([`mismatch.txt`](docs/evidence/mismatch.txt)): 11 mismatched plants, unseen disturbances | candidates that passed the ghost lap: **0 of 110 runs failed**; dangerous ones: failed every run. Gap found: the guard watches tilt, not cart position ([`RESULTS.md`](docs/RESULTS.md)) |
 
 ## Build and run
 

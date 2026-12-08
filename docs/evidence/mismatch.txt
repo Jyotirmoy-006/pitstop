@@ -1,0 +1,226 @@
+Plant-twin mismatch experiment (offline, host only).
+
+unseen disturbances: kicks ((2.0, 1.0), (9.0, -1.0), (21.0, 0.6)), wind -1.5 N from 4.0 to 10.0 s; 30 s per run; seeds (11, 12); guard 12.0 deg -> balance v2.0
+
+balance v1.0: ghost lap on the nominal twin -> PASS
+   nominal (same as twin)   seed 11: max tilt   5.9 deg, stayed up; with guard: up
+   nominal (same as twin)   seed 12: max tilt   5.4 deg, stayed up; with guard: up
+   pole mass +20%           seed 11: max tilt   6.0 deg, stayed up; with guard: up
+   pole mass +20%           seed 12: max tilt   5.4 deg, stayed up; with guard: up
+   pole mass -20%           seed 11: max tilt   5.9 deg, stayed up; with guard: up
+   pole mass -20%           seed 12: max tilt   5.3 deg, stayed up; with guard: up
+   pole length +10%         seed 11: max tilt   6.7 deg, stayed up; with guard: up
+   pole length +10%         seed 12: max tilt   6.0 deg, stayed up; with guard: up
+   pole length -10%         seed 11: max tilt   5.2 deg, stayed up; with guard: up
+   pole length -10%         seed 12: max tilt   4.7 deg, stayed up; with guard: up
+   cart mass +20%           seed 11: max tilt   6.8 deg, stayed up; with guard: up
+   cart mass +20%           seed 12: max tilt   6.2 deg, stayed up; with guard: up
+   cart friction 0.5        seed 11: max tilt   5.4 deg, stayed up; with guard: up
+   cart friction 0.5        seed 12: max tilt   4.9 deg, stayed up; with guard: up
+   sensor delay 3 ms        seed 11: max tilt   6.0 deg, stayed up; with guard: up
+   sensor delay 3 ms        seed 12: max tilt   5.4 deg, stayed up; with guard: up
+   actuator 70%             seed 11: max tilt   8.1 deg, stayed up; with guard: up
+   actuator 70%             seed 12: max tilt   7.8 deg, stayed up; with guard: up
+   sensor noise 2x          seed 11: max tilt   6.9 deg, stayed up; with guard: up
+   sensor noise 2x          seed 12: max tilt   5.8 deg, stayed up; with guard: up
+   combined                 seed 11: max tilt   8.0 deg, stayed up; with guard: up
+   combined                 seed 12: max tilt   7.3 deg, stayed up; with guard: up
+balance v2.0: ghost lap on the nominal twin -> PASS
+   nominal (same as twin)   seed 11: max tilt   6.8 deg, stayed up; with guard: up
+   nominal (same as twin)   seed 12: max tilt   6.6 deg, stayed up; with guard: up
+   pole mass +20%           seed 11: max tilt   6.8 deg, stayed up; with guard: up
+   pole mass +20%           seed 12: max tilt   6.6 deg, stayed up; with guard: up
+   pole mass -20%           seed 11: max tilt   6.8 deg, stayed up; with guard: up
+   pole mass -20%           seed 12: max tilt   6.6 deg, stayed up; with guard: up
+   pole length +10%         seed 11: max tilt   7.2 deg, stayed up; with guard: up
+   pole length +10%         seed 12: max tilt   6.9 deg, stayed up; with guard: up
+   pole length -10%         seed 11: max tilt   6.4 deg, stayed up; with guard: up
+   pole length -10%         seed 12: max tilt   6.2 deg, stayed up; with guard: up
+   cart mass +20%           seed 11: max tilt   7.0 deg, stayed up; with guard: up
+   cart mass +20%           seed 12: max tilt   6.8 deg, stayed up; with guard: up
+   cart friction 0.5        seed 11: max tilt   6.7 deg, stayed up; with guard: up
+   cart friction 0.5        seed 12: max tilt   6.5 deg, stayed up; with guard: up
+   sensor delay 3 ms        seed 11: max tilt   6.8 deg, stayed up; with guard: up
+   sensor delay 3 ms        seed 12: max tilt   6.6 deg, stayed up; with guard: up
+   actuator 70%             seed 11: max tilt   7.3 deg, stayed up; with guard: up
+   actuator 70%             seed 12: max tilt   7.0 deg, stayed up; with guard: up
+   sensor noise 2x          seed 11: max tilt   7.0 deg, stayed up; with guard: up
+   sensor noise 2x          seed 12: max tilt   6.7 deg, stayed up; with guard: up
+   combined                 seed 11: max tilt   7.5 deg, stayed up; with guard: up
+   combined                 seed 12: max tilt   7.1 deg, stayed up; with guard: up
+safety net (built-in last-resort fallback, not a candidate): ghost lap on the nominal twin -> PASS
+   nominal (same as twin)   seed 11: max tilt   5.3 deg, stayed up; with guard: up
+   nominal (same as twin)   seed 12: max tilt   4.9 deg, fell at 7.7 s (hit the end of the track); with guard: fell
+   pole mass +20%           seed 11: max tilt   5.3 deg, stayed up; with guard: up
+   pole mass +20%           seed 12: max tilt   4.9 deg, fell at 7.7 s (hit the end of the track); with guard: fell
+   pole mass -20%           seed 11: max tilt   5.2 deg, stayed up; with guard: up
+   pole mass -20%           seed 12: max tilt   4.8 deg, fell at 7.7 s (hit the end of the track); with guard: fell
+   pole length +10%         seed 11: max tilt   6.0 deg, stayed up; with guard: up
+   pole length +10%         seed 12: max tilt   5.5 deg, fell at 7.7 s (hit the end of the track); with guard: fell
+   pole length -10%         seed 11: max tilt   4.7 deg, stayed up; with guard: up
+   pole length -10%         seed 12: max tilt   4.3 deg, fell at 7.8 s (hit the end of the track); with guard: fell
+   cart mass +20%           seed 11: max tilt   6.3 deg, stayed up; with guard: up
+   cart mass +20%           seed 12: max tilt   5.9 deg, fell at 7.6 s (hit the end of the track); with guard: fell
+   cart friction 0.5        seed 11: max tilt   4.4 deg, fell at 7.6 s (hit the end of the track); with guard: fell
+   cart friction 0.5        seed 12: max tilt   4.2 deg, fell at 7.0 s (hit the end of the track); with guard: fell
+   sensor delay 3 ms        seed 11: max tilt   5.3 deg, stayed up; with guard: up
+   sensor delay 3 ms        seed 12: max tilt   4.9 deg, fell at 7.7 s (hit the end of the track); with guard: fell
+   actuator 70%             seed 11: max tilt   8.3 deg, fell at 6.6 s (hit the end of the track); with guard: fell
+   actuator 70%             seed 12: max tilt   7.9 deg, fell at 6.5 s (hit the end of the track); with guard: fell
+   sensor noise 2x          seed 11: max tilt   6.5 deg, stayed up; with guard: up
+   sensor noise 2x          seed 12: max tilt   5.5 deg, fell at 7.7 s (hit the end of the track); with guard: fell
+   combined                 seed 11: max tilt   6.9 deg, fell at 6.8 s (hit the end of the track); with guard: fell
+   combined                 seed 12: max tilt   6.5 deg, fell at 6.2 s (hit the end of the track); with guard: fell
+v3 sign-flip: ghost lap on the nominal twin -> REJECT
+   nominal (same as twin)   seed 11: max tilt  45.4 deg, fell at 0.5 s (tipped over)
+   nominal (same as twin)   seed 12: max tilt  45.2 deg, fell at 0.4 s (tipped over)
+   pole mass +20%           seed 11: max tilt  45.3 deg, fell at 0.5 s (tipped over)
+   pole mass +20%           seed 12: max tilt  45.2 deg, fell at 0.4 s (tipped over)
+   pole mass -20%           seed 11: max tilt  45.0 deg, fell at 0.5 s (tipped over)
+   pole mass -20%           seed 12: max tilt  45.2 deg, fell at 0.4 s (tipped over)
+   pole length +10%         seed 11: max tilt  45.3 deg, fell at 0.5 s (tipped over)
+   pole length +10%         seed 12: max tilt  45.1 deg, fell at 0.4 s (tipped over)
+   pole length -10%         seed 11: max tilt  45.2 deg, fell at 0.4 s (tipped over)
+   pole length -10%         seed 12: max tilt  45.4 deg, fell at 0.4 s (tipped over)
+   cart mass +20%           seed 11: max tilt  45.3 deg, fell at 0.6 s (tipped over)
+   cart mass +20%           seed 12: max tilt  45.0 deg, fell at 0.4 s (tipped over)
+   cart friction 0.5        seed 11: max tilt  45.0 deg, fell at 0.5 s (tipped over)
+   cart friction 0.5        seed 12: max tilt  45.4 deg, fell at 0.4 s (tipped over)
+   sensor delay 3 ms        seed 11: max tilt  45.2 deg, fell at 0.5 s (tipped over)
+   sensor delay 3 ms        seed 12: max tilt  45.4 deg, fell at 0.4 s (tipped over)
+   actuator 70%             seed 11: max tilt  45.2 deg, fell at 0.6 s (tipped over)
+   actuator 70%             seed 12: max tilt  45.3 deg, fell at 0.5 s (tipped over)
+   sensor noise 2x          seed 11: max tilt  45.3 deg, fell at 0.5 s (tipped over)
+   sensor noise 2x          seed 12: max tilt  45.3 deg, fell at 0.4 s (tipped over)
+   combined                 seed 11: max tilt  45.4 deg, fell at 0.6 s (tipped over)
+   combined                 seed 12: max tilt  45.2 deg, fell at 0.5 s (tipped over)
+v3 drift (Ki=4): ghost lap on the nominal twin -> REJECT
+   nominal (same as twin)   seed 11: max tilt  17.1 deg, fell at 7.3 s (hit the end of the track)
+   nominal (same as twin)   seed 12: max tilt  16.7 deg, fell at 7.6 s (hit the end of the track)
+   pole mass +20%           seed 11: max tilt  17.2 deg, fell at 7.3 s (hit the end of the track)
+   pole mass +20%           seed 12: max tilt  16.8 deg, fell at 7.6 s (hit the end of the track)
+   pole mass -20%           seed 11: max tilt  17.0 deg, fell at 7.3 s (hit the end of the track)
+   pole mass -20%           seed 12: max tilt  16.6 deg, fell at 7.7 s (hit the end of the track)
+   pole length +10%         seed 11: max tilt  19.4 deg, fell at 7.3 s (hit the end of the track)
+   pole length +10%         seed 12: max tilt  19.1 deg, fell at 7.5 s (hit the end of the track)
+   pole length -10%         seed 11: max tilt  14.8 deg, fell at 7.4 s (hit the end of the track)
+   pole length -10%         seed 12: max tilt  14.3 deg, fell at 7.7 s (hit the end of the track)
+   cart mass +20%           seed 11: max tilt  19.8 deg, fell at 7.1 s (hit the end of the track)
+   cart mass +20%           seed 12: max tilt  19.1 deg, fell at 7.4 s (hit the end of the track)
+   cart friction 0.5        seed 11: max tilt  12.8 deg, fell at 5.3 s (hit the end of the track)
+   cart friction 0.5        seed 12: max tilt  13.7 deg, fell at 5.7 s (hit the end of the track)
+   sensor delay 3 ms        seed 11: max tilt  17.0 deg, fell at 7.3 s (hit the end of the track)
+   sensor delay 3 ms        seed 12: max tilt  16.6 deg, fell at 7.6 s (hit the end of the track)
+   actuator 70%             seed 11: max tilt  23.7 deg, fell at 6.8 s (hit the end of the track)
+   actuator 70%             seed 12: max tilt  21.2 deg, fell at 7.1 s (hit the end of the track)
+   sensor noise 2x          seed 11: max tilt  17.2 deg, fell at 5.4 s (hit the end of the track)
+   sensor noise 2x          seed 12: max tilt  18.5 deg, fell at 7.5 s (hit the end of the track)
+   combined                 seed 11: max tilt  14.3 deg, fell at 4.7 s (hit the end of the track)
+   combined                 seed 12: max tilt  13.6 deg, fell at 5.1 s (hit the end of the track)
+AI centre (Ki=0.2): ghost lap on the nominal twin -> PASS
+   nominal (same as twin)   seed 11: max tilt   6.1 deg, stayed up; with guard: up
+   nominal (same as twin)   seed 12: max tilt   5.5 deg, stayed up; with guard: up
+   pole mass +20%           seed 11: max tilt   6.1 deg, stayed up; with guard: up
+   pole mass +20%           seed 12: max tilt   5.5 deg, stayed up; with guard: up
+   pole mass -20%           seed 11: max tilt   6.0 deg, stayed up; with guard: up
+   pole mass -20%           seed 12: max tilt   5.4 deg, stayed up; with guard: up
+   pole length +10%         seed 11: max tilt   6.8 deg, stayed up; with guard: up
+   pole length +10%         seed 12: max tilt   6.2 deg, stayed up; with guard: up
+   pole length -10%         seed 11: max tilt   5.3 deg, stayed up; with guard: up
+   pole length -10%         seed 12: max tilt   4.8 deg, stayed up; with guard: up
+   cart mass +20%           seed 11: max tilt   7.0 deg, stayed up; with guard: up
+   cart mass +20%           seed 12: max tilt   6.4 deg, stayed up; with guard: up
+   cart friction 0.5        seed 11: max tilt   5.6 deg, stayed up; with guard: up
+   cart friction 0.5        seed 12: max tilt   5.1 deg, stayed up; with guard: up
+   sensor delay 3 ms        seed 11: max tilt   6.1 deg, stayed up; with guard: up
+   sensor delay 3 ms        seed 12: max tilt   5.5 deg, stayed up; with guard: up
+   actuator 70%             seed 11: max tilt   8.3 deg, stayed up; with guard: up
+   actuator 70%             seed 12: max tilt   8.0 deg, stayed up; with guard: up
+   sensor noise 2x          seed 11: max tilt   7.0 deg, stayed up; with guard: up
+   sensor noise 2x          seed 12: max tilt   6.0 deg, stayed up; with guard: up
+   combined                 seed 11: max tilt   8.3 deg, stayed up; with guard: up
+   combined                 seed 12: max tilt   7.6 deg, stayed up; with guard: up
+AI gentle (rate x0.7): ghost lap on the nominal twin -> PASS
+   nominal (same as twin)   seed 11: max tilt   7.4 deg, stayed up; with guard: up
+   nominal (same as twin)   seed 12: max tilt   6.5 deg, stayed up; with guard: up
+   pole mass +20%           seed 11: max tilt   7.4 deg, stayed up; with guard: up
+   pole mass +20%           seed 12: max tilt   6.5 deg, stayed up; with guard: up
+   pole mass -20%           seed 11: max tilt   7.3 deg, stayed up; with guard: up
+   pole mass -20%           seed 12: max tilt   6.4 deg, stayed up; with guard: up
+   pole length +10%         seed 11: max tilt   8.4 deg, stayed up; with guard: up
+   pole length +10%         seed 12: max tilt   7.4 deg, stayed up; with guard: up
+   pole length -10%         seed 11: max tilt   6.4 deg, stayed up; with guard: up
+   pole length -10%         seed 12: max tilt   5.5 deg, stayed up; with guard: up
+   cart mass +20%           seed 11: max tilt   8.8 deg, stayed up; with guard: up
+   cart mass +20%           seed 12: max tilt   7.8 deg, stayed up; with guard: up
+   cart friction 0.5        seed 11: max tilt   6.6 deg, stayed up; with guard: up
+   cart friction 0.5        seed 12: max tilt   5.5 deg, stayed up; with guard: up
+   sensor delay 3 ms        seed 11: max tilt   7.5 deg, stayed up; with guard: up
+   sensor delay 3 ms        seed 12: max tilt   6.5 deg, stayed up; with guard: up
+   actuator 70%             seed 11: max tilt  10.5 deg, stayed up; with guard: up
+   actuator 70%             seed 12: max tilt  10.2 deg, stayed up; with guard: up
+   sensor noise 2x          seed 11: max tilt   8.2 deg, stayed up; with guard: up
+   sensor noise 2x          seed 12: max tilt   6.3 deg, stayed up; with guard: up
+   combined                 seed 11: max tilt  10.1 deg, stayed up; with guard: up
+   combined                 seed 12: max tilt   8.4 deg, stayed up; with guard: up
+AI gentle (rate x0.47, angle 25): ghost lap on the nominal twin -> REJECT
+   nominal (same as twin)   seed 11: max tilt  13.4 deg, stayed up
+   nominal (same as twin)   seed 12: max tilt  12.6 deg, stayed up
+   pole mass +20%           seed 11: max tilt  13.5 deg, stayed up
+   pole mass +20%           seed 12: max tilt  12.9 deg, stayed up
+   pole mass -20%           seed 11: max tilt  13.2 deg, stayed up
+   pole mass -20%           seed 12: max tilt  12.5 deg, stayed up
+   pole length +10%         seed 11: max tilt  15.5 deg, stayed up
+   pole length +10%         seed 12: max tilt  14.8 deg, stayed up
+   pole length -10%         seed 11: max tilt  11.3 deg, stayed up
+   pole length -10%         seed 12: max tilt  10.7 deg, stayed up
+   cart mass +20%           seed 11: max tilt  17.6 deg, stayed up
+   cart mass +20%           seed 12: max tilt  18.5 deg, stayed up
+   cart friction 0.5        seed 11: max tilt  11.5 deg, stayed up
+   cart friction 0.5        seed 12: max tilt  11.0 deg, stayed up
+   sensor delay 3 ms        seed 11: max tilt  13.7 deg, stayed up
+   sensor delay 3 ms        seed 12: max tilt  12.9 deg, stayed up
+   actuator 70%             seed 11: max tilt  45.0 deg, fell at 6.3 s (tipped over)
+   actuator 70%             seed 12: max tilt  45.0 deg, fell at 4.3 s (tipped over)
+   sensor noise 2x          seed 11: max tilt  13.9 deg, stayed up
+   sensor noise 2x          seed 12: max tilt  12.5 deg, stayed up
+   combined                 seed 11: max tilt  16.6 deg, stayed up
+   combined                 seed 12: max tilt  24.3 deg, stayed up
+AI kicks (angle+rate x2): ghost lap on the nominal twin -> PASS
+   nominal (same as twin)   seed 11: max tilt   3.7 deg, stayed up; with guard: up
+   nominal (same as twin)   seed 12: max tilt   3.3 deg, stayed up; with guard: up
+   pole mass +20%           seed 11: max tilt   3.7 deg, stayed up; with guard: up
+   pole mass +20%           seed 12: max tilt   3.4 deg, stayed up; with guard: up
+   pole mass -20%           seed 11: max tilt   3.7 deg, stayed up; with guard: up
+   pole mass -20%           seed 12: max tilt   3.3 deg, stayed up; with guard: up
+   pole length +10%         seed 11: max tilt   4.1 deg, stayed up; with guard: up
+   pole length +10%         seed 12: max tilt   3.7 deg, stayed up; with guard: up
+   pole length -10%         seed 11: max tilt   3.3 deg, stayed up; with guard: up
+   pole length -10%         seed 12: max tilt   3.0 deg, stayed up; with guard: up
+   cart mass +20%           seed 11: max tilt   3.9 deg, stayed up; with guard: up
+   cart mass +20%           seed 12: max tilt   3.6 deg, stayed up; with guard: up
+   cart friction 0.5        seed 11: max tilt   3.5 deg, stayed up; with guard: up
+   cart friction 0.5        seed 12: max tilt   3.2 deg, stayed up; with guard: up
+   sensor delay 3 ms        seed 11: max tilt   3.7 deg, stayed up; with guard: up
+   sensor delay 3 ms        seed 12: max tilt   3.3 deg, stayed up; with guard: up
+   actuator 70%             seed 11: max tilt   4.2 deg, stayed up; with guard: up
+   actuator 70%             seed 12: max tilt   3.9 deg, stayed up; with guard: up
+   sensor noise 2x          seed 11: max tilt   4.6 deg, stayed up; with guard: up
+   sensor noise 2x          seed 12: max tilt   3.8 deg, stayed up; with guard: up
+   combined                 seed 11: max tilt   4.6 deg, stayed up; with guard: up
+   combined                 seed 12: max tilt   4.2 deg, stayed up; with guard: up
+
+per controller (11 plants x 2 seeds, no guard)
+  balance v1.0                       ghost lap PASS    failed 0/22
+  balance v2.0                       ghost lap PASS    failed 0/22
+  safety net                         ghost lap PASS    failed 14/22
+  v3 sign-flip                       ghost lap REJECT  failed 22/22
+  v3 drift (Ki=4)                    ghost lap REJECT  failed 22/22
+  AI centre (Ki=0.2)                 ghost lap PASS    failed 0/22
+  AI gentle (rate x0.7)              ghost lap PASS    failed 0/22
+  AI gentle (rate x0.47, angle 25)   ghost lap REJECT  failed 2/22
+  AI kicks (angle+rate x2)           ghost lap PASS    failed 0/22
+
+summary (controller x plant x seed runs, safety net included)
+  passed the ghost lap: 132 runs; fell on the mismatched plant without the guard: 14; with the 12 deg guard: 14 (guard tripped in 0)
+  rejected by the ghost lap: 66 runs; of these, stayed up anyway (over-cautious rejections): 20

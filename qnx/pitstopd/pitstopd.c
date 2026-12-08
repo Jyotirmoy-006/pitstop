@@ -541,7 +541,7 @@ static void *live_thread(void *arg)
             if (jitter > jmax_all) {
                 jmax_all = jitter;
             }
-            if (jitter > 500.0f) {      /* period > 1.5 ms: at least one tick was skipped */
+            if (jitter > 500.0f) {      /* period off by > 0.5 ms either way (a late tick, or the short one catching up) */
                 stalls++;
             }
             if (tick % 100 == 0) {

@@ -87,5 +87,5 @@ Each of these is used in the code and shown in the evidence. File and function r
 
 - **The robot is simulated.** It is a cart-pole physics model behind a QNX resource manager, not a motor driver. No hardware was used.
 - **Timing comes from QEMU on a Windows laptop**, not real-time hardware. It shows stalls of several milliseconds that we attribute to the host (see [`RESULTS.md`](RESULTS.md)).
-- **The twin is the same model as the plant**, so the ghost lap can't catch a controller that only fails on the real machine. On a real machine the watch and the guard are the backstop for that.
+- **The twin is the same model as the plant.** An offline test on 11 plants that differ from it (mass, length, friction, delay, actuator authority, noise; [`RESULTS.md`](RESULTS.md)) found no accepted candidate that failed, in 0 of 110 runs. A real machine can differ in ways no model covers. There, the watch and the guard are the backstop, and the guard currently watches tilt only, not cart position.
 - **Not certified, not a product.** PitStop runs on the non-commercial QNX SDP 8.0. Its safety mechanisms are tested scenarios, not a certified safety case.
