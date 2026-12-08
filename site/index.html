@@ -83,7 +83,7 @@ footer .wrap { display: flex; gap: 20px; flex-wrap: wrap; justify-content: space
   <a class="logo" href="#"><svg viewBox="0 0 100 100"><defs><linearGradient id="lg" x1="0" x2="1"><stop offset="0" stop-color="#2563eb"/><stop offset="1" stop-color="#10b981"/></linearGradient></defs>
     <path fill="url(#lg)" d="M43 6h14l3 12a33 33 0 0 1 9 4l11-6 10 10-6 11a33 33 0 0 1 4 9l12 3v14l-12 3a33 33 0 0 1-4 9l6 11-10 10-11-6a33 33 0 0 1-9 4l-3 12H43l-3-12a33 33 0 0 1-9-4l-11 6-10-10 6-11a33 33 0 0 1-4-9L0 57V43l12-3a33 33 0 0 1 4-9l-6-11 10-10 11 6a33 33 0 0 1 9-4z"/>
     <circle cx="50" cy="50" r="20" fill="#fff"/><path d="M50 62V39M41 47l9-9 9 9" stroke="#2563eb" stroke-width="6" fill="none" stroke-linecap="round"/></svg>PitStop</a>
-  <div class="links"><a href="#video">Video</a><a href="#how">How it works</a><a href="#evidence">Evidence</a><a href="#replay">Replay</a><a href="#qnx">Why QNX</a>
+  <div class="links"><a href="codelab/">Codelab</a><a href="#video">Video</a><a href="#how">How it works</a><a href="#evidence">Evidence</a><a href="#replay">Replay</a><a href="#qnx">Why QNX</a>
     <a href="https://github.com/Jyotirmoy-006/pitstop">GitHub</a></div>
 </div></nav>
 
@@ -95,6 +95,7 @@ footer .wrap { display: flex; gap: 20px; flex-wrap: wrap; justify-content: space
     <a class="btn primary" href="#video">▶ Watch the 3-minute video</a>
     <a class="btn" href="dashboard/">Open the dashboard replay</a>
     <a class="btn" href="https://github.com/Jyotirmoy-006/pitstop">GitHub · source &amp; evidence</a>
+    <a class="btn" href="codelab/">Codelab · bounded calls on QNX 8.0</a>
   </div>
 </div></header>
 
@@ -158,7 +159,7 @@ footer .wrap { display: flex; gap: 20px; flex-wrap: wrap; justify-content: space
   <h2>Built on what a microkernel RTOS gives you.</h2>
   <div class="card qnx"><table>
     <tr><td>Message passing with priority inheritance</td><td>Each controller is its own process, called with <code>MsgSend</code>. The same binary runs at priority 30 on probation and 60 in charge, because QNX servers inherit the caller's priority. <code>pidin</code> shows it.</td></tr>
-    <tr><td>Bounded calls</td><td><code>TimerTimeout</code> gives every controller call a 300 µs budget; a late answer is covered in the same tick by the standby or the safety net.</td></tr>
+    <tr><td>Bounded calls</td><td><code>TimerTimeout</code> gives every controller call a 300 µs budget, enforced at QNX 8's 1 ms timer tick (a hung call is cut off within about 1.2 ms); the standby or the safety net then answers in the same loop iteration.</td></tr>
     <tr><td>Resource managers</td><td>The robot is <code>/dev/cartpole</code>, the upgrade manager is <code>/dev/pitstop</code>: <code>echo deploy balance_v2 &gt; /dev/pitstop</code>.</td></tr>
     <tr><td>Least privilege</td><td>Controllers are spawned with their own unprivileged uid (<code>posix_spawnattr_setcred</code>) and lock their abilities (<code>procmgr_ability</code>). The actuator is root-only: a controller that tries to drive it is refused by QNX and rejected.</td></tr>
     <tr><td>SLM</td><td>QNX System Launch and Monitor starts the services and restarts any that dies. A restarted PitStop redeploys the last good controller.</td></tr>

@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Codelab · bounded calls from a 1 kHz loop on QNX 8.0</title>
+<meta name="description" content="Call an untrusted process from a 1 kHz loop on QNX 8.0 with a kernel time budget: message passing, priority inheritance, _NTO_CHF_UNBLOCK and the clock tick, measured.">
+<style>
+:root { --ink: #0f172a; --ink2: #334155; --mute: #64748b; --line: #e2e8f0; --blue: #2563eb; --teal: #0d9488; }
+* { box-sizing: border-box; }
+body { margin: 0; font: 400 17px/1.7 "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif; color: var(--ink2);
+  background: linear-gradient(180deg, #eef4ff, #f5f7fb 420px); }
+nav { position: sticky; top: 0; backdrop-filter: blur(12px); background: rgba(245,247,251,.8); border-bottom: 1px solid var(--line); }
+nav div { max-width: 900px; margin: 0 auto; padding: 14px 28px; display: flex; gap: 22px; font-weight: 600; font-size: 15px; }
+nav b { color: var(--ink); margin-right: auto; }
+a { color: var(--blue); text-decoration: none; } a:hover { text-decoration: underline; }
+main { max-width: 900px; margin: 0 auto; padding: 40px 28px 80px; }
+h1 { font: 800 clamp(32px, 5vw, 46px)/1.12 "Segoe UI Variable Display", "Segoe UI", system-ui; letter-spacing: -1px; color: var(--ink); margin: 10px 0 18px; }
+h2 { font: 800 27px/1.25 "Segoe UI Variable Display", "Segoe UI", system-ui; color: var(--ink); margin: 46px 0 12px; padding-top: 18px; border-top: 1px solid var(--line); }
+pre { background: #0f172a; color: #e2e8f0; padding: 18px 20px; border-radius: 14px; overflow-x: auto; font: 14px/1.55 ui-monospace, Consolas, monospace; }
+code { font: 600 14.5px ui-monospace, Consolas, monospace; background: #e8eef7; padding: 1px 6px; border-radius: 6px; color: var(--ink); }
+pre code { background: none; padding: 0; color: inherit; font-weight: 400; }
+table { width: 100%; border-collapse: collapse; background: #fff; border: 1px solid var(--line); border-radius: 14px; overflow: hidden; margin: 14px 0; }
+td, th { padding: 11px 14px; border-top: 1px solid var(--line); text-align: left; vertical-align: top; font-size: 15.5px; }
+strong { color: var(--ink); }
+</style>
+</head>
+<body>
+<nav><div><b>PitStop · Codelab</b><a href="../">Project page</a><a href="../dashboard/">Dashboard replay</a><a href="https://github.com/Jyotirmoy-006/pitstop">GitHub</a></div></nav>
+<main>
+<h1>Codelab: call an untrusted process from a 1 kHz loop on QNX 8.0, with a time budget</h1>
+<p><strong>Time:</strong> about 30 minutes · <strong>You need:</strong> QNX SDP 8.0 and a QNX 8.0 target (the QEMU x86_64 image from <code>mkqnximage</code> works) · <strong>Code:</strong> <a href="https://github.com/Jyotirmoy-006/pitstop/blob/main/codelab/"><code>codelab/</code></a></p>
+<p>A real-time loop often has to ask another component for an answer: a controller, a planner, a sensor-fusion process. If that component is slow, or has a bug, the loop must not wait for it. On QNX the natural way to talk to another process is <strong>synchronous message passing</strong>. In this codelab you build a 1 kHz client that calls a sometimes-slow server and bounds every call with a kernel timeout.</p>
+<p>On the way you will see three QNX behaviours in your own measurements:</p>
+<ol>
+<li><strong>The server inherits the caller's priority.</strong> <code>pidin</code> shows it.</li>
+<li><strong>A timeout only protects you if the server's channel is created without <code>_NTO_CHF_UNBLOCK</code>.</strong></li>
+<li><strong>Timeouts fire on the clock tick.</strong> On QNX 8.0 a 300 µs budget is cut off at the next 1 ms tick, not at 300 µs.</li>
+</ol>
+<p>This is the core mechanism of <a href="https://github.com/Jyotirmoy-006/pitstop/blob/main/README.md">PitStop</a>, which swaps controllers in a running 1 kHz loop. The codelab programs are standalone: about 150 lines of C, no PitStop needed.</p>
+<h2>1. The server: a channel and a receive loop</h2>
+<p><a href="https://github.com/Jyotirmoy-006/pitstop/blob/main/codelab/server.c"><code>codelab/server.c</code></a> creates a channel, prints its process id and channel id, and answers every request. Every 200th request it spins for 3 ms first: that's the bug.</p>
+<pre><code class="language-c">int chid = ChannelCreate(flags);              /* flags = 0, or _NTO_CHF_UNBLOCK with -u */
+printf(&quot;server: pid %d chid %d\n&quot;, getpid(), chid);
+for (;;) {
+    int rcvid = MsgReceive(chid, &amp;msg, sizeof(msg), NULL);
+    if (rcvid == 0) continue;                 /* a pulse, not a request */
+    if (++count % every == 0) spin_us(3000);  /* the occasional slow answer */
+    rep_t r = { msg.req.n };
+    MsgReply(rcvid, 0, &amp;r, sizeof(r));
+}
+</code></pre>
+<p><code>MsgReceive</code> blocks until a client sends. The client then stays blocked until <code>MsgReply</code>. There is no queue and no copy to a buffer in between: the kernel copies the message straight from the client into the server, and the reply straight back.</p>
+<h2>2. The client: connect, then send at 1 kHz</h2>
+<p><a href="https://github.com/Jyotirmoy-006/pitstop/blob/main/codelab/client.c"><code>codelab/client.c</code></a> connects to the server's channel:</p>
+<pre><code class="language-c">int coid = ConnectAttach(0, server_pid, chid, _NTO_SIDE_CHANNEL, 0);
+</code></pre>
+<p>Then it loops on an absolute 1 ms deadline (<code>clock_nanosleep(..., TIMER_ABSTIME, ...)</code>) and sends one request per tick with <code>MsgSend(coid, &amp;q, sizeof(q), &amp;r, sizeof(r))</code>.</p>
+<h2>3. Priority: the server runs at the caller's priority</h2>
+<p>The client sets itself to <code>SCHED_FIFO</code> priority 50. The server never sets a priority: it starts at the default, 10. While a client is talking to it, the server runs at the <strong>client's</strong> priority. That's QNX's client-driven priority (priority inheritance through message passing). A low-priority client gets a low-priority answer, and a high-priority one isn't delayed by unrelated work at priority 10–49.</p>
+<h2>4. The budget: <code>TimerTimeout</code></h2>
+<p>Right before the send, the client arms a kernel timeout for that one call:</p>
+<pre><code class="language-c">uint64_t to = budget_us * 1000;              /* ns */
+TimerTimeout(CLOCK_MONOTONIC, _NTO_TIMEOUT_SEND | _NTO_TIMEOUT_REPLY, NULL, &amp;to, NULL);
+int rc = MsgSend(coid, &amp;q, sizeof(q), &amp;r, sizeof(r));
+if (rc == -1 &amp;&amp; errno == ETIMEDOUT) { /* use a fallback answer for this tick */ }
+</code></pre>
+<p><code>TimerTimeout</code> applies to the <strong>next blocking kernel call</strong> only. <code>_NTO_TIMEOUT_SEND</code> covers waiting for the server to receive. <code>_NTO_TIMEOUT_REPLY</code> covers waiting for its answer.</p>
+<h2>5. Build and run</h2>
+<p>On the host:</p>
+<pre><code class="language-bash">source ~/qnx800/qnxsdp-env.sh
+make -C codelab                     # qcc -Vgcc_ntox86_64
+scp codelab/server codelab/client root@&lt;target&gt;:/tmp/
+</code></pre>
+<p>On the target:</p>
+<pre><code class="language-sh">cd /tmp
+./server &amp;                          # prints: server: pid 10620954 chid 1, ...
+./client 10620954 1 300 5 &amp;         # pid, chid, budget in us, seconds
+pidin -p 10620954 -F &quot;%a %b %N %p %J&quot;
+</code></pre>
+<h2>6. What we measured</h2>
+<p>These are the results on QNX 8.0 x86_64 in QEMU/KVM (<a href="https://github.com/Jyotirmoy-006/pitstop/blob/main/codelab/output.txt"><code>codelab/output.txt</code></a>).</p>
+<p><strong>Priority inheritance.</strong> The server, started at priority 10, shows the client's 50 while it serves:</p>
+<pre><code>     pid tid name               prio STATE
+10620954   1 server              50r RECEIVE
+</code></pre>
+<p><strong>Channel without <code>_NTO_CHF_UNBLOCK</code></strong> (<code>./server</code>), 300 µs budget:</p>
+<pre><code>client: 5000 calls, 4933 answered, 67 timed out, worst call 1194 us, 72 calls held the loop past the 300 us budget
+</code></pre>
+<p>The 25 slow requests time out. So do about 40 requests right after them, because the server is still busy and the client times out while SEND-blocked. Every one of them releases the client.</p>
+<p><strong>Channel with <code>_NTO_CHF_UNBLOCK</code></strong> (<code>./server -u</code>), the same client:</p>
+<pre><code>client: 5000 calls, 5000 answered, 0 timed out, worst call 3122 us, 26 calls held the loop past the 300 us budget
+</code></pre>
+<p><strong>No timeouts, and a 3.1 ms stall.</strong> With <code>_NTO_CHF_UNBLOCK</code>, an expiring timeout doesn't release a REPLY-blocked client. The kernel only sends the server an unblock <em>pulse</em> and waits for the server to reply. A server that is busy (or buggy) never reads that pulse, so the client's budget means nothing. <strong>Rule: a channel that real-time callers use with timeouts must not set <code>_NTO_CHF_UNBLOCK</code>.</strong> The other option is a server that handles the pulse promptly, which you can't count on from untrusted code.</p>
+<p><strong>The clock tick sets the resolution.</strong> The worst call above took 1,194 µs against a 300 µs budget. With a 2 ms budget:</p>
+<pre><code>client: 5000 calls, 4979 answered, 21 timed out, worst call 3085 us, 25 calls held the loop past the 2000 us budget
+</code></pre>
+<p>The timeout fires at the first <strong>clock tick</strong> after the budget has passed, so it can run up to one tick late. On this target the tick is 1 ms:</p>
+<pre><code>pidin syspage=qtime | grep nsec_inc
+  nsec_inc:000f4240                 &lt;- 0xf4240 = 1,000,000 ns
+</code></pre>
+<p>What we tried, and what we found:
+- <strong><code>ClockPeriod()</code></strong> to shorten the tick returns "Not supported" on QNX 8.0.
+- <strong><code>TIMER_PRECISE</code></strong> on the timeout, a fine process timer tolerance (<code>procmgr_timer_tolerance</code>), and <strong><code>TIMER_TOLERANCE</code></strong> with <code>TimerTimeout</code> didn't make the timeout fire earlier in our tests. With <code>TIMER_TOLERANCE</code>, the call had no timeout at all.
+- <strong>A high-resolution timer</strong> from <code>timer_create</code> that signals the waiting thread didn't cut the call short either. We haven't found out why.</p>
+<p><strong>Design accordingly.</strong> Treat a <code>TimerTimeout</code> budget as "at most budget + one tick". Size the loop so that fits. Answer from a fallback once the call returns <code>ETIMEDOUT</code>.</p>
+<h2>7. What you learned</h2>
+<table>
+<thead>
+<tr>
+<th></th>
+<th></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>ChannelCreate</code>, <code>ConnectAttach</code>, <code>MsgReceive</code>, <code>MsgSend</code>, <code>MsgReply</code></td>
+<td>Synchronous message passing between two processes, with no buffer in between</td>
+</tr>
+<tr>
+<td>Client-driven priority</td>
+<td>The server runs at the caller's priority while serving it (<code>pidin</code>)</td>
+</tr>
+<tr>
+<td><code>TimerTimeout(_NTO_TIMEOUT_SEND \| _NTO_TIMEOUT_REPLY)</code></td>
+<td>A per-call kernel timeout, for both waiting to be received and waiting for the reply</td>
+</tr>
+<tr>
+<td><code>_NTO_CHF_UNBLOCK</code></td>
+<td>Makes timeouts cooperative: the server must reply to the unblock pulse. Leave it off for untrusted servers</td>
+</tr>
+<tr>
+<td>The clock tick</td>
+<td>Timeouts are rounded up to it: 1 ms on this QNX 8.0 target</td>
+</tr>
+</tbody>
+</table>
+<h2>Where to go next</h2>
+<p><a href="https://github.com/Jyotirmoy-006/pitstop/blob/main/README.md">PitStop</a> uses exactly this call: <code>ctl_call()</code> in <a href="https://github.com/Jyotirmoy-006/pitstop/blob/main/qnx/pitstopd/pitstopd.c"><code>qnx/pitstopd/pitstopd.c</code></a>, with the channel created in <a href="https://github.com/Jyotirmoy-006/pitstop/blob/main/qnx/libpitctl/pitctl.c"><code>qnx/libpitctl/pitctl.c</code></a>. It adds:
+- a warm standby that answers when the active controller times out or dies;
+- a ghost lap on a digital twin, run at priority 30 so it can't delay the live loop;
+- a swap between two 1 kHz ticks.</p>
+</main>
+</body>
+</html>

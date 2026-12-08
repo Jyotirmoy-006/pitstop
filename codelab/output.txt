@@ -1,0 +1,10 @@
+server: pid 10620954 chid 1, every 200-th request takes 3000 us
+     pid tid name               prio STATE         
+10620954   1 server              50r RECEIVE       
+client: 5000 calls, 4933 answered, 67 timed out, worst call 1194 us, 72 calls held the loop past the 300 us budget
+client: 5000 calls, 4979 answered, 21 timed out, worst call 3085 us, 25 calls held the loop past the 2000 us budget
+server: pid 10682395 chid 1 (_NTO_CHF_UNBLOCK), every 200-th request takes 3000 us
+     pid tid name               prio STATE         
+10682395   1 server              50r RECEIVE       
+client: 5000 calls, 5000 answered, 0 timed out, worst call 3122 us, 26 calls held the loop past the 300 us budget
+  nsec_inc:000f4240

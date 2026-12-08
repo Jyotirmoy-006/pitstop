@@ -6,6 +6,8 @@
 
 **Project page, 3-minute video and a dashboard replay you can open in a browser:** <https://pitstop-iota-sepia.vercel.app> (the replay is the real dashboard fed with telemetry recorded from the QNX target; its buttons are disabled). The site is built by [`site/build.py`](site/build.py).
 
+**Codelab:** [call an untrusted process from a 1 kHz loop on QNX 8.0, with a time budget](docs/CODELAB.md) (message passing, priority inheritance, `_NTO_CHF_UNBLOCK` and the clock tick, all measured; code in [`codelab/`](codelab/)). Also on the site: <https://pitstop-iota-sepia.vercel.app/codelab>.
+
 > **Verify in 5 minutes.** Everything that runs on QNX is in [`qnx/`](qnx/). The QNX-specific parts, and the evidence for each:
 >
 > | What | Code | Evidence |
@@ -53,7 +55,7 @@ The design relies on QNX behaviour that a typical Linux stack doesn't give you:
 
 | Mechanism | Where it's used |
 |---|---|
-| **Synchronous message passing** (`MsgSend`/`MsgReceive`/`MsgReply`) with **`TimerTimeout`** gives a hard 300 µs budget per controller call | `qnx/pitstopd/pitstopd.c: ctl_call()` |
+| **Synchronous message passing** (`MsgSend`/`MsgReceive`/`MsgReply`) with **`TimerTimeout`** bounds every controller call: a 300 µs budget, enforced at the kernel's 1 ms timer resolution: QNX 8.0 fires the timeout at the next clock tick, so a hung call is cut off after at most about 1.2 ms (measured), not exactly 300 µs ([`codelab`](docs/CODELAB.md)) | `qnx/pitstopd/pitstopd.c: ctl_call()` |
 | **Server priority inheritance.** The same controller binary runs at **priority 60** when the live thread calls it and at **30** when the shadow thread calls it, as `pidin` shows. A candidate on probation can't delay the live loop | `pitstopd.c: live_thread()`, `shadow_thread()` |
 | Channels created **without `_NTO_CHF_UNBLOCK`**, so a hung or slow controller can never hold the caller past its timeout | `qnx/libpitctl/pitctl.c` |
 | **Resource managers.** The robot is `/dev/cartpole` (`devctl` API, plus `cat`/`echo`). The upgrade manager is `/dev/pitstop` (`echo deploy balance_v2 > /dev/pitstop`) | `qnx/plantd/plantd.c`, `pitstopd.c` |

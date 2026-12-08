@@ -33,5 +33,17 @@ if os.path.exists(video):
                     "-q:v", "3", os.path.join(media, "poster.jpg")], check=True)
     for f in ("pitstop_demo.mp4", "poster.jpg"):
         print("media/%s: %.1f MB" % (f, os.path.getsize(os.path.join(media, f)) / 1e6))
+# the codelab, rendered from docs/CODELAB.md (repo links point to GitHub)
+import re
+import markdown  # pip install markdown
+GH = "https://github.com/Jyotirmoy-006/pitstop/blob/main/"
+md = open(os.path.join(ROOT, "docs", "CODELAB.md"), encoding="utf-8").read()
+md = re.sub(r"\]\(\.\./([^)]+)\)", lambda m: "](" + GH + m.group(1) + ")", md)
+md = re.sub(r"\]\(([A-Z]+\.md)\)", lambda m: "](" + GH + "docs/" + m.group(1) + ")", md)
+body = markdown.markdown(md, extensions=["fenced_code", "tables"])
+page = open(os.path.join(HERE, "codelab", "template.html"), encoding="utf-8").read().replace("<!--BODY-->", body)
+open(os.path.join(HERE, "codelab", "index.html"), "w", encoding="utf-8", newline="\n").write(page)
+print("codelab: docs/CODELAB.md")
+
 for img in ("dashboard_ai.png", "cell.png"):
     shutil.copy(os.path.join(ROOT, "docs", "img", img), os.path.join(media, img))

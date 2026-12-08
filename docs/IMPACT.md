@@ -41,7 +41,7 @@ Each of these is used in the code and shown in the evidence. File and function r
 
 - **Processes are the unit of isolation (microkernel).** Each controller, including AI-written ones, is a separate process. A crash, a hang or a time bomb in it can't corrupt the control loop's memory.
 - **Synchronous message passing with priority inheritance.** The candidate on probation runs at priority 30 because the shadow thread calls it. The same binary runs at 60 once the live thread calls it. No configuration does this, and `pidin` shows it.
-- **Bounded calls.** `TimerTimeout` on every send to a controller (300 µs) and to the robot (500 µs). Channels have no `_NTO_CHF_UNBLOCK`, so a slow controller can't hold the caller.
+- **Bounded calls.** `TimerTimeout` on every send to a controller (300 µs) and to the robot (500 µs), enforced at the kernel's 1 ms timer resolution: QNX 8.0 fires the timeout at the next clock tick, so a hung call is cut off after at most about 1.2 ms (measured), not exactly 300 µs. Channels have no `_NTO_CHF_UNBLOCK`, so a slow controller can't hold the caller.
 - **Resource managers and kernel-checked identity.**
   - `/dev/cartpole` (the actuator) is root-only.
   - Controllers are spawned unprivileged and lock away their process-manager abilities (`procmgr_ability`).
