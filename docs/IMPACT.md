@@ -10,9 +10,9 @@ Machines that run a real-time control loop are updated rarely, because every upd
 
 Stopping costs money. Siemens' *True Cost of Downtime 2024* puts an idle hour at about **$39,000** in consumer goods and **$2.3 million** in a large automotive plant ([Siemens](https://blog.siemens.com/2024/07/the-true-cost-of-an-hours-downtime-an-industry-analysis/)). Those figures are for unplanned stops, which is what a bad update causes. A controller that misbehaves is usually only found once it is already in control.
 
-Restarting the controller in place is no answer for machines that need active control. Our test robot needs its controller every millisecond: with a 1.5 s restart it fell in most runs ([`ANALYSIS.md`](ANALYSIS.md)).
+Restarting the controller in place is no answer for machines that need active control. Our test robot needs its controller every millisecond. With a 1.5 s restart it fell in 15 of 20 simulated runs, and in 2 of the last 4 runs on QNX; it always left any safe envelope ([`ANALYSIS.md`](ANALYSIS.md)).
 
-At the same time, regulation pushes for **more** updates, under **controlled** processes:
+Regulators don't ask for fewer updates. They ask for updates under a **controlled, documented process**, with validation and the ability to recover:
 
 | Rule | What it asks for, briefly | Where PitStop fits |
 |---|---|---|
@@ -22,6 +22,32 @@ At the same time, regulation pushes for **more** updates, under **controlled** p
 | IEC 61508 / ISO 26262 (functional safety) | A safety argument for the system | PitStop is a *pattern* to argue with (runtime assurance, below). It is not certified |
 
 Content from the sources above was summarised, not quoted.
+
+## A worked example: retuning a joint controller on a running cobot cell
+
+A cobot cell's integrator wants to ship a retuned joint controller, for example one that is gentler on a worn gearbox. That is a parameter change of the kind PitStop's "gentler on the motor" goal makes.
+
+| | Today | With PitStop |
+|---|---|---|
+| When | In a maintenance window: the line stops | During production |
+| Test before it drives | Offline simulation, then hope | A ghost lap on a twin forked from the robot's current state, on the target, while the old controller keeps working |
+| The swap | Stop, flash, restart, re-home | Between two 1 kHz ticks, with the old version's state handed over |
+| If it's wrong | Found in production; another stop to roll back | A ±6° watch rolls back in the same tick to the warm previous version. A permanent guard catches a slow fade later (`v3_wear`) |
+| If the supervisor dies | — | QNX SLM restarts it; its safety net holds the robot in the meantime |
+| Record | Change ticket | A logged verdict per version: ghost-lap result, sync gap, promotion, rollback (`slog2` and `/dev/pitstop`) |
+
+The same flow applies to a medical device whose control law is updated under a predetermined change control plan. The table below maps PitStop's mechanisms to the risk controls that ISO 14971 and IEC 62304 ask a manufacturer to identify and verify:
+
+| Hazard during a software change | PitStop risk control | Verified by |
+|---|---|---|
+| New version computes wrong outputs | Ghost lap on a twin before it drives | `v3_signflip`, `v3_drift` rejected (smoke test) |
+| New version crashes or hangs | Process isolation, per-call time budget, warm standby | `v3_crash`, `v3_slow`, `kill -9` failover |
+| Fault that only appears in service | 5 s watch with rollback; permanent 12° guard; miss-rate failover | `v3_timebomb`, `v3_wear`, `v3_lag` |
+| Update tampers with the actuator or the supervisor | Unprivileged controllers, root-only actuator, commands refused from the target | `v3_rogue` (both attacks refused) |
+| Supervisor or driver fails during operation | SLM restart, safety net, reconnect | `kill -9` on `pitstopd` and on `plantd` |
+| No record of what ran | An event log for every decision | `docs/evidence/pitstopd_events.log` |
+
+This is a mapping to help an engineer argue a case. It is not a certified safety case.
 
 ## What PitStop changes
 
@@ -41,13 +67,13 @@ Each of these is used in the code and shown in the evidence. File and function r
 
 - **Processes are the unit of isolation (microkernel).** Each controller, including AI-written ones, is a separate process. A crash, a hang or a time bomb in it can't corrupt the control loop's memory.
 - **Synchronous message passing with priority inheritance.** The candidate on probation runs at priority 30 because the shadow thread calls it. The same binary runs at 60 once the live thread calls it. No configuration does this, and `pidin` shows it.
-- **Bounded calls.** `TimerTimeout` on every send to a controller (300 µs) and to the robot (500 µs), enforced at the kernel's 1 ms timer resolution: QNX 8.0 fires the timeout at the next clock tick, so a hung call is cut off after at most about 1.2 ms (measured), not exactly 300 µs. Channels have no `_NTO_CHF_UNBLOCK`, so a slow controller can't hold the caller.
+- **Bounded calls.** `TimerTimeout` on every send to a controller (300 µs) and to the robot (500 µs). QNX 8.0 fires it at the next 1 ms clock tick, so a hung call is cut off after about 1.2 ms in the ghost lap and in the [codelab](CODELAB.md). In the live loop we measured up to 3 ms, and the cause is not yet isolated (see `ANALYSIS.md`). Channels have no `_NTO_CHF_UNBLOCK`, so a slow controller can't hold the caller.
 - **Resource managers and kernel-checked identity.**
   - `/dev/cartpole` (the actuator) is root-only.
   - Controllers are spawned unprivileged and lock away their process-manager abilities (`procmgr_ability`).
   - A controller that tries to open the actuator directly is refused by QNX, reported by `plantd` and rejected by PitStop ([`SECURITY.md`](SECURITY.md)).
-- **SLM restarts the supervisor.** QNX's System Launch and Monitor starts `plantd`, `pitstopd` and `telemd` in order and restarts any that dies. A restarted `pitstopd` holds the robot with its safety net and redeploys the last good controller.
-- **A path to certification.** QNX OS for Safety 8.0 is assessed to IEC 61508 SIL 3, ISO 26262 ASIL D and IEC 62304 Class C ([QNX](https://qnx.com/download/group.html?programid=7807)). A product built on PitStop's pattern would run on that, not on the non-commercial SDP used here.
+- **SLM restarts the supervisor.** QNX's System Launch and Monitor starts `plantd`, `pitstopd` and `telemd` and restarts any that dies. A restarted `pitstopd` holds the robot with its safety net and redeploys the last good controller. After a `plantd` restart, the live loop reconnects by itself. Both are tested 6 times each in [`evidence/restarts.txt`](evidence/restarts.txt).
+- **A path to certification.** QNX OS for Safety 8.0 is assessed to IEC 61508 SIL 3, ISO 26262 ASIL D and IEC 62304 Class C ([QNX certifications](https://www.qnx.com/content/qnx/en/company/certifications.html)). A product built on PitStop's pattern would run on that, not on the non-commercial SDP used here.
 
 **What we did not do:** we did not run the same loop on Linux PREEMPT_RT for a side-by-side comparison. The QNX advantages above are architectural, shown in the code and in `pidin`, not benchmarked against Linux.
 

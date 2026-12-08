@@ -30,7 +30,7 @@ int main(int argc, char **argv)
     unsigned every = 200, slow_us = 3000;
     while ((opt = getopt(argc, argv, "us:d:")) != -1) {
         if (opt == 'u') flags |= _NTO_CHF_UNBLOCK;
-        if (opt == 's') every = (unsigned)atoi(optarg);
+        if (opt == 's') every = (unsigned)atoi(optarg) ? (unsigned)atoi(optarg) : 1;
         if (opt == 'd') slow_us = (unsigned)atoi(optarg);
     }
     int chid = ChannelCreate(flags);

@@ -42,7 +42,8 @@ th.start()
 SCRIPT = [
     (3, "deploy balance_v2"), (18, "deploy v3_crash"), (11, "deploy v3_rogue"), (10, "deploy v3_timebomb"),
     (16, "load on"), (4, "kick 0.8"), (4, "kick -0.8"), (4, "load off"), (3, "deploy balance_v2"),
-    (17, "kill active"), (6, "crash"), (20, "naive balance_v2"), (7, None),
+    (17, "kill active"), (6, "deploy v3_wear"), (26, "crash"), (20, "crash plantd"), (6, "naive balance_v2"),
+    (7, None),
 ]
 for wait, c in SCRIPT:
     time.sleep(wait)

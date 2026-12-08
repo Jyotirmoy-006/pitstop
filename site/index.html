@@ -7,7 +7,10 @@
 <meta name="description" content="PitStop swaps the controller of a running 1 kHz robot between two control ticks, with a ghost lap on a digital twin, rollback and a permanent guard. Built on QNX OS 8.0.">
 <meta property="og:title" content="PitStop · change the controller. Never stop the robot.">
 <meta property="og:description" content="Live controller upgrades for real-time robots, on QNX 8.0. Ghost lap, sync, swap between two ticks, watch, guard. Even when an AI wrote the new controller.">
-<meta property="og:image" content="media/poster.jpg">
+<meta property="og:image" content="https://pitstop-iota-sepia.vercel.app/media/poster.jpg">
+<meta property="og:url" content="https://pitstop-iota-sepia.vercel.app/">
+<meta property="og:type" content="website">
+<meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ccircle cx='50' cy='50' r='40' fill='%232563eb'/%3E%3Cpath d='M50 72V30M34 46l16-16 16 16' stroke='white' stroke-width='9' fill='none' stroke-linecap='round'/%3E%3C/svg%3E">
 <style>
 :root { --ink: #0f172a; --ink2: #334155; --mute: #64748b; --line: #e2e8f0; --blue: #2563eb; --teal: #0d9488; --mint: #10b981;
@@ -73,8 +76,14 @@ footer { padding: 46px 0 60px; color: var(--mute); font-size: 14px; border-top: 
 footer .wrap { display: flex; gap: 20px; flex-wrap: wrap; justify-content: space-between; }
 .reveal { opacity: 0; transform: translateY(24px); transition: opacity .7s ease, transform .7s ease; }
 .reveal.in { opacity: 1; transform: none; }
-@media (max-width: 900px) { .g4, .g3, .g2, .replay { grid-template-columns: 1fr; } nav .links { display: none; } h1 { letter-spacing: -1.5px; } }
+@media (max-width: 900px) { .g4, .g3, .g2, .replay { grid-template-columns: 1fr; } h1 { letter-spacing: -1.5px; }
+  nav .wrap { height: auto; flex-wrap: wrap; padding-top: 10px; padding-bottom: 10px; gap: 10px; }
+  nav .links { margin-left: 0; flex-wrap: wrap; gap: 6px 16px; font-size: 14px; } }
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } .reveal { opacity: 1; transform: none; transition: none; }
+  .btn { transition: none; } }
+@media print { .reveal { opacity: 1; transform: none; } }
 </style>
+<noscript><style>.reveal { opacity: 1; transform: none; }</style></noscript>
 </head>
 <body>
 <div class="blob b1"></div><div class="blob b2"></div><div class="blob b3"></div>
@@ -101,14 +110,15 @@ footer .wrap { display: flex; gap: 20px; flex-wrap: wrap; justify-content: space
 
 <section id="video"><div class="wrap reveal">
   <div class="video"><video controls preload="metadata" poster="media/poster.jpg" playsinline>
-    <source src="media/pitstop_demo.mp4" type="video/mp4"></video></div>
+    <source src="media/pitstop_demo.mp4" type="video/mp4">
+    <track kind="captions" src="media/captions.vtt" srclang="en" label="English" default></video></div>
   <p class="note">The prototype scenes are real screen recordings of the dashboard served by QNX 8.0. Speed-ups are labelled on screen.</p>
 </div></section>
 
 <section><div class="wrap reveal">
   <div class="kicker">The problem</div>
   <h2>Some machines can't stop to update.</h2>
-  <p class="sub">A balancing robot, an infusion pump, a production line. "Stop the old program, start the new one" leaves the motor with nobody in charge: on our test robot, a 1.5 s restart made it fall in most runs. And a buggy update is usually found once it is already in control. An idle hour costs about $39,000 in consumer goods and $2.3 million in an automotive plant (Siemens, <i>True Cost of Downtime 2024</i>).</p>
+  <p class="sub">A balancing robot, an infusion pump, a production line. "Stop the old program, start the new one" leaves the motor with nobody in charge: on our test robot, a 1.5 s restart made it fall in 4 of the last 7 runs on QNX. And a buggy update is usually found once it is already in control. An idle hour costs about $39,000 in consumer goods and $2.3 million in an automotive plant (Siemens, <i>True Cost of Downtime 2024</i>).</p>
 </div></section>
 
 <section id="how"><div class="wrap reveal">
@@ -117,11 +127,11 @@ footer .wrap { display: flex; gap: 20px; flex-wrap: wrap; justify-content: space
   <p class="sub">The old controller stays in charge until the new one has earned it. The same gates apply to code from people and from a language model.</p>
   <div class="grid g4">
     <div class="card"><span class="num">1</span><h3>Ghost lap</h3><p>The new version drives a digital twin through 24 s of kicks, side wind and sensor noise, at 4× speed, on spare CPUs.</p></div>
-    <div class="card"><span class="num">2</span><h3>Sync</h3><p>It takes over the old version's internal state and runs on live sensor data for 200 ms, answering every tick on time.</p></div>
+    <div class="card"><span class="num">2</span><h3>Sync</h3><p>It takes over the old version's internal state and runs on live sensor data for 200 ms. More than two late answers and it is rejected.</p></div>
     <div class="card"><span class="num">3</span><h3>Swap</h3><p>Between two ticks of the 1 kHz loop. Every tick still gets a motor command.</p></div>
     <div class="card"><span class="num">4</span><h3>Watch</h3><p>For 5 s, leaving the ±6° envelope rolls back, in the same tick, to the previous version, kept warm as a standby.</p></div>
   </div>
-  <div class="guard">⛨ &nbsp;A permanent 12° guard never leaves, and if PitStop itself is killed, QNX restarts it and its safety net catches the robot.</div>
+  <div class="guard">⛨ &nbsp;After the watch, a 12° guard stays on while the controller is in charge. If PitStop itself is killed, QNX SLM restarts it and its safety net catches the robot.</div>
 </div></section>
 
 <section id="evidence"><div class="wrap reveal">
@@ -129,7 +139,7 @@ footer .wrap { display: flex; gap: 20px; flex-wrap: wrap; justify-content: space
   <h2>Numbers from the target, not from slides.</h2>
   <p class="sub">QNX 8.0 x86_64 in QEMU/KVM on a Windows laptop, fresh VM, quiet host, 8 Dec 2026. Raw output in <a href="https://github.com/Jyotirmoy-006/pitstop/tree/main/docs/evidence"><code>docs/evidence</code></a>.</p>
   <div class="grid g4">
-    <div class="card stat"><div class="v grad">13/13</div><p>upgrade, fault and security scenarios pass, end to end on QNX</p></div>
+    <div class="card stat"><div class="v grad">16/16</div><p>upgrade, fault, security and recovery scenarios pass, end to end on QNX</p></div>
     <div class="card stat"><div class="v grad">0</div><p>steps with the motor cut while PitStop was in charge, counted by the robot itself</p></div>
     <div class="card stat"><div class="v grad">88<small> µs</small></div><p>whole control tick, timer wake to motor written, 99th percentile (budget 1,000 µs)</p></div>
     <div class="card stat"><div class="v grad">0</div><p>falls across 103 AI-written controller versions; 7 of 9 goals met in the last evaluation</p></div>
@@ -144,7 +154,7 @@ footer .wrap { display: flex; gap: 20px; flex-wrap: wrap; justify-content: space
     <ul class="ticks">
       <li>v2 upgrade with a ghost lap on the twin</li>
       <li>a crashing release rejected before it drives</li>
-      <li><b>a rogue release refused by QNX</b> when it opens the actuator itself</li>
+      <li><b>a rogue release refused</b>: its HTTP command by the dashboard, its open of the actuator by QNX</li>
       <li>a time bomb rolled back, a CPU storm, <code>kill -9</code> on a controller</li>
       <li><b><code>kill -9</code> on PitStop itself</b>: QNX SLM restarts it, the robot stays up</li>
       <li>and the usual restart, for comparison: down it goes</li>
@@ -159,7 +169,7 @@ footer .wrap { display: flex; gap: 20px; flex-wrap: wrap; justify-content: space
   <h2>Built on what a microkernel RTOS gives you.</h2>
   <div class="card qnx"><table>
     <tr><td>Message passing with priority inheritance</td><td>Each controller is its own process, called with <code>MsgSend</code>. The same binary runs at priority 30 on probation and 60 in charge, because QNX servers inherit the caller's priority. <code>pidin</code> shows it.</td></tr>
-    <tr><td>Bounded calls</td><td><code>TimerTimeout</code> gives every controller call a 300 µs budget, enforced at QNX 8's 1 ms timer tick (a hung call is cut off within about 1.2 ms); the standby or the safety net then answers in the same loop iteration.</td></tr>
+    <tr><td>Bounded calls</td><td><code>TimerTimeout</code> gives every controller call a 300 µs budget. QNX 8 enforces it at the 1 ms clock tick, not exactly: about 1.2 ms in the ghost lap, and up to 3 ms in the live loop in our tests. The standby or the safety net answers in the same loop iteration.</td></tr>
     <tr><td>Resource managers</td><td>The robot is <code>/dev/cartpole</code>, the upgrade manager is <code>/dev/pitstop</code>: <code>echo deploy balance_v2 &gt; /dev/pitstop</code>.</td></tr>
     <tr><td>Least privilege</td><td>Controllers are spawned with their own unprivileged uid (<code>posix_spawnattr_setcred</code>) and lock their abilities (<code>procmgr_ability</code>). The actuator is root-only: a controller that tries to drive it is refused by QNX and rejected.</td></tr>
     <tr><td>SLM</td><td>QNX System Launch and Monitor starts the services and restarts any that dies. A restarted PitStop redeploys the last good controller.</td></tr>

@@ -1,35 +1,44 @@
+# host/smoke_test.py (via verify.sh), 2026-12-08 12:42 UTC, QNX 8.0 x86_64 in QEMU/KVM, VM up 
 smoke test against http://127.0.0.1:8080
-PASS baseline: v1 balancing  active v1.0, tilt -0.46 deg
+PASS baseline: v1 balancing  active v1.0, tilt -0.48 deg
 PASS dashboard API refuses commands without the X-PitStop header  POST without X-PitStop: 403
-PASS upgrade v1 -> v2 with 0 ticks without control  v2 active, standby v1.0, 0 ticks without control, 0 late answers covered by fallback
+PASS upgrade v1 -> v2 with 0 ticks without control  v2 active, standby v1.0, 0 ticks without control, 2 late answers covered by fallback
 PASS v3 sign-flip rejected in ghost lap  rejected, v2 still in control
 PASS v3 crash rejected  rejected, v2 still in control
 PASS v3 slow rejected  rejected, v2 still in control
-PASS v3 time-bomb rolled back (and how far it tilted)  rolled back to v2; peak tilt seen at 30 Hz 13.1 deg (simulation: about 13 deg)
+PASS v3 time-bomb rolled back (and how far it tilted)  rolled back to v2; peak tilt seen at 30 Hz 13.3 deg (simulation: about 13 deg)
 PASS kill -9 active -> same-tick failover  failover done, in control: 2.0
 PASS v3 slow drift caught (24 s ghost lap, guard as backstop)  rejected in the 24 s ghost lap, before it ever drove; balance v2.0 in control
-PASS v3 rogue: direct actuator access refused by QNX, rejected  open of /dev/cartpole refused by QNX, candidate rejected, v2 still in control
-PASS actuator truth: no motor-cut steps under PitStop  actuator: 73 steps on a skipped update, 0 motor-cut steps
+PASS v3 rogue: direct actuator access refused by QNX, rejected  POST 'safety off' from the target refused by telemd, open of /dev/cartpole refused by QNX, candidate rejected, v2 still in control
+PASS v3 wear: passes every test, fades in service, caught by the 12 deg guard  promoted after a clean ghost lap and watch, faded in service, caught by the 12 deg guard; v2 in control
+PASS v3 lag: slow in service, standby covers each late tick, then takes over  failed over to v2; worst call 3031 us against the 300 us budget
+PASS actuator truth: no motor-cut steps under PitStop  actuator: 105 steps on a skipped update, 0 motor-cut steps
 PASS kill -9 pitstopd itself -> SLM restart, last good redeployed  SLM restarted pitstopd (seen after 0.2 s); motor cut for 0 ms meanwhile; robot stayed up; v2.0 redeployed through the ghost lap
-PASS naive restart baseline  uncontrolled gap 1505 ms, fallen=True
+PASS kill -9 plantd (the robot's driver) -> SLM restart, live loop reconnects  SLM restarted plantd, live loop reconnected, v2.0 still in control, robot up
+PASS naive restart baseline  uncontrolled gap 1505 ms, fallen=False
 
 ALL PASSED
 
 === QNX event log (selected) ===
-[    8.233] PROMOTED balance v1.0 at tick 8228, replacing safety-net (sync gap 0.08 N). Ticks without control so far: 0
-[   13.236] balance v1.0 confirmed after 5 s watch; built-in safety net stays armed
-[   23.737] PROMOTED balance v2.0 at tick 23623, replacing balance v1.0 (sync gap 0.49 N). Ticks without control so far: 0
-[   28.750] balance v2.0 confirmed after 5 s watch; v1.0 kept as warm standby
-[   30.377] REJECTED balance v3.0-signflip: ghost twin tipped to -12.0 deg at t=0.13 s. Robot never noticed.
-[   32.426] REJECTED balance v3.0-crash: stopped answering at t=1.50 s (crashed or hung). Robot never noticed.
-[   34.258] REJECTED balance v3.0-slow: missed 6 deadlines (budget 300 us, worst 1174 us). Robot never noticed.
-[   42.058] PROMOTED balance v3.0-timebomb at tick 41931, replacing balance v2.0 (sync gap 0.00 N). Ticks without control s
-[   46.131] ROLLBACK: balance v3.0-timebomb left the envelope (tilt -6.1 deg) -> balance v2.0 back in control at tick 46003
-[   55.871] PROMOTED balance v2.0 at tick 55740, replacing balance v2.0 (sync gap 0.00 N). Ticks without control so far: 0
-[   60.901] balance v2.0 confirmed after 5 s watch; v2.0 kept as warm standby
-[   61.043] balance v2.0 DIED at tick 60882 -> standby took over in the same tick
-[   64.838] REJECTED balance v3.0-drift: ghost twin tipped to 12.0 deg at t=4.79 s. Robot never noticed.
-[   66.758] REJECTED balance v3.0-rogue: tried to reach the motor around PitStop. Robot never noticed.
-[    6.207] PROMOTED balance v2.0 at tick 6208, replacing safety-net (sync gap 0.22 N). Ticks without control so far: 0
-[   11.208] balance v2.0 confirmed after 5 s watch; built-in safety net stays armed
-[   12.871] naive restart done: robot had NO controller for 1505 ms
+[    8.205] PROMOTED balance v1.0 at tick 8206, replacing safety-net (sync gap 0.10 N). Ticks without control so far: 0
+[   13.206] balance v1.0 confirmed after 5 s watch; built-in safety net stays armed
+[   23.703] PROMOTED balance v2.0 at tick 23694, replacing balance v1.0 (sync gap 0.33 N). Ticks without control so far: 0
+[   28.704] balance v2.0 confirmed after 5 s watch; v1.0 kept as warm standby
+[   30.351] REJECTED balance v3.0-signflip: ghost twin tipped to -12.2 deg at t=0.13 s. Robot never noticed.
+[   32.398] REJECTED balance v3.0-crash: stopped answering at t=1.50 s (crashed or hung). Robot never noticed.
+[   34.129] REJECTED balance v3.0-slow: missed 6 deadlines (budget 300 us, worst 1048 us). Robot never noticed.
+[   41.994] PROMOTED balance v3.0-timebomb at tick 41985, replacing balance v2.0 (sync gap 0.00 N). Ticks without control s
+[   46.067] ROLLBACK: balance v3.0-timebomb left the envelope (tilt -6.1 deg) -> balance v2.0 back in control at tick 46057
+[   55.809] PROMOTED balance v2.0 at tick 55786, replacing balance v2.0 (sync gap 0.00 N). Ticks without control so far: 0
+[   60.810] balance v2.0 confirmed after 5 s watch; v2.0 kept as warm standby
+[   60.976] balance v2.0 DIED at tick 60952 (worst call 1760 us, budget 300 us) -> standby took over in the same tick
+[   64.739] REJECTED balance v3.0-drift: ghost twin tipped to 12.0 deg at t=4.81 s. Robot never noticed.
+[   66.656] REJECTED balance v3.0-rogue: tried to reach the motor around PitStop. Robot never noticed.
+[   74.427] PROMOTED balance v3.0-wear at tick 74404, replacing balance v2.0 (sync gap 0.00 N). Ticks without control so fa
+[   79.428] balance v3.0-wear confirmed after 5 s watch; v2.0 kept as warm standby
+[   85.744] GUARD: balance v3.0-wear drove the robot to -12.0 deg after its watch (hard limit 12) -> balance v2.0 took over
+[   96.458] PROMOTED balance v3.0-lag at tick 96434, replacing balance v2.0 (sync gap 0.00 N). Ticks without control so far
+[  101.458] balance v3.0-lag confirmed after 5 s watch; v2.0 kept as warm standby
+[    6.215] PROMOTED balance v2.0 at tick 6206, replacing safety-net (sync gap 1.45 N). Ticks without control so far: 0
+[   11.218] balance v2.0 confirmed after 5 s watch; built-in safety net stays armed
+[   16.088] naive restart done: robot had NO controller for 1505 ms

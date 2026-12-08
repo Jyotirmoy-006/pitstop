@@ -1,18 +1,19 @@
-[IDLE, v2 in control] 60 s, 58855 ticks, 1728 frames
-  guest clock: 58.87 s elapsed -> loop ran at 999.8 Hz (target 1000)
-  timer jitter |period-1ms| since start    : p50 25  p99 205  p99.9 435  max 1250 us
-  stalled ticks (period > 1.5 ms), total   : 38
-  timer jitter, worst 1000-tick window max :   1056.3 us
-  controller MsgSend p99 / max             :     22.0 / 358.0 us (budget 300)
+# host/wsl/bench.sh 60, 2026-12-08 13:15 UTC, QNX 8.0 x86_64 in QEMU/KVM, VM BootTime:Dec 08 13:14:23 UTC 2026
+[IDLE, v2 in control] 60 s, 59985 ticks, 1766 frames
+  guest clock: 60.02 s elapsed -> loop ran at 999.5 Hz (target 1000)
+  timer jitter |period-1ms| since start    : p50 30  p99 220  p99.9 430  max 19036 us
+  stalled ticks (period > 1.5 ms), total   : 49
+  timer jitter, worst 1000-tick window max :  19036.3 us
+  controller MsgSend p99 / max             :     20.0 / 1002.0 us (budget 300)
+  live deadline misses (delta)             : 0
+  ticks without any controller (delta)     : 0
+  max |tilt|                               :     1.22 deg, fallen=False
+[CPU STORM: one spinning thread per core at prio 9] 60 s, 59986 ticks, 1767 frames
+  guest clock: 60.04 s elapsed -> loop ran at 999.0 Hz (target 1000)
+  timer jitter |period-1ms| since start    : p50 25  p99 205  p99.9 460  max 19036 us
+  stalled ticks (period > 1.5 ms), total   : 121
+  timer jitter, worst 1000-tick window max :   2152.4 us
+  controller MsgSend p99 / max             :     34.0 / 372.0 us (budget 300)
   live deadline misses (delta)             : 0
   ticks without any controller (delta)     : 0
   max |tilt|                               :     1.44 deg, fallen=False
-[CPU STORM: one spinning thread per core at prio 9] 60 s, 58827 ticks, 1734 frames
-  guest clock: 58.92 s elapsed -> loop ran at 998.3 Hz (target 1000)
-  timer jitter |period-1ms| since start    : p50 20  p99 220  p99.9 525  max 8407 us
-  stalled ticks (period > 1.5 ms), total   : 162
-  timer jitter, worst 1000-tick window max :   8406.6 us
-  controller MsgSend p99 / max             :     34.0 / 486.0 us (budget 300)
-  live deadline misses (delta)             : 0
-  ticks without any controller (delta)     : 0
-  max |tilt|                               :     1.29 deg, fallen=False

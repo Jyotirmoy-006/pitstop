@@ -1,13 +1,15 @@
 #!/usr/bin/env bash
 # Install QNX SDP 8.0 headless with QNX Software Center's command-line tool.
 # Prompts for your QNX Everywhere licence key and myQNX login; nothing is stored on disk
-# or echoed. Run inside WSL:  bash /mnt/c/projects/qnx/host/wsl/install_sdp.sh
+# or echoed. Run inside WSL:  bash host/wsl/install_sdp.sh
 # SPDX-License-Identifier: MIT
 set -euo pipefail
 
-DL="${QNX_DOWNLOADS:-/mnt/c/Users/Asus/Downloads}"
 QSC="$HOME/qnx/qnxsoftwarecenter"
 DEST="$HOME/qnx800"
+# the installer from QNX: $QNX_DOWNLOADS, else any Windows user's Downloads folder, else ~
+DL="${QNX_DOWNLOADS:-$(dirname "$(ls -t /mnt/c/Users/*/Downloads/qnx-setup-*linux*.run 2>/dev/null | head -1)" 2>/dev/null)}"
+DL="${DL:-$HOME}"
 
 run="$(ls -t "$DL"/qnx-setup-*linux*.run 2>/dev/null | head -1 || true)"
 if [ ! -x "$QSC/qnxsoftwarecenter_clt" ]; then

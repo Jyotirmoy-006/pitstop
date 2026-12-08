@@ -1,54 +1,45 @@
-# PitStop: plan to submission
+# PitStop: status and submission checklist
 
-The deadline is **Tue 15 Dec 2026, 2:00 pm ET**. We submit by **14 Dec** so there is a day of buffer.
+The deadline is **Tue 15 Dec 2026, 2:00 pm ET**. We aim to submit on **14 Dec**, which leaves a day of buffer.
 
-## Status (Sun 6 Dec)
+## Done (verified on QNX OS 8.0, QEMU x86_64 with KVM)
 
-Done and verified on QNX OS 8.0 (QEMU x86_64, KVM):
-
-- [x] Idea selected with the 10-parameter scorecard ([`IDEA_SCORECARD.md`](IDEA_SCORECARD.md))
-- [x] Controller design validated offline (`host/sim`)
-- [x] QNX SDP 8.0 installed; everything builds with `qcc` for x86_64 and aarch64le, no warnings
-- [x] 8 upgrade and fault scenarios pass on the target (`host/smoke_test.py`)
+- [x] Idea chosen with a 10-parameter scorecard ([`IDEA_SCORECARD.md`](IDEA_SCORECARD.md))
+- [x] Controllers designed and checked offline (`host/sim`)
+- [x] Builds with `qcc` for x86_64 and aarch64le
+- [x] **16 upgrade, fault, security and recovery scenarios** pass on the target ([`host/smoke_test.py`](../host/smoke_test.py), [`evidence/smoke_test.txt`](evidence/smoke_test.txt))
+- [x] Least privilege, with the gaps listed:
+  - controllers run unprivileged and lock their abilities;
+  - the actuator is root-only;
+  - commands from processes on the target are refused;
+  - see [`SECURITY.md`](SECURITY.md)
+- [x] QNX SLM restarts `plantd` and `pitstopd`, and both recoveries are tested
 - [x] Timing evidence, idle and under a CPU storm ([`RESULTS.md`](RESULTS.md))
-- [x] AI pit crew: local model → sandbox → qcc → ghost lap → swap → measured goal; evaluated 9 runs on QNX (6 met, 0 falls)
-- [x] Dashboard with AI panel; screenshots in `docs/img/`
-- [x] README, setup guide, results, evidence
+- [x] AI pit crew evaluated on QNX: 7 of 9 goals met, 0 falls
+- [x] Audit of every claim ([`ANALYSIS.md`](ANALYSIS.md)), impact case ([`IMPACT.md`](IMPACT.md))
+- [x] Public repo: <https://github.com/Jyotirmoy-006/pitstop> (MIT)
+- [x] Project page with the video, a dashboard replay and the codelab: <https://pitstop-iota-sepia.vercel.app>
+- [x] Codelab, measured on QNX ([`CODELAB.md`](CODELAB.md))
+- [x] Devpost text drafted ([`DEVPOST.md`](DEVPOST.md))
 
-## Remaining
+## Not done (stated in the docs)
 
-| When | Task | Needs you? |
-|---|---|---|
-| Mon 7 | Create the **public GitHub repo** and push. Check the licence shows in the About section | Yes: GitHub login |
-| Mon 7–Tue 8 | QNX **security policy** (`secpol`): only pitstopd may write `/dev/cartpole`; controllers get no other rights. Demo: an AI controller that tries to open the actuator directly is refused by the kernel | No |
-| Wed 9 | Polish: boot straight into the demo (mkqnximage snippets), README diagram | No |
-| Thu 10 | **Record the video** (script below), upload to YouTube as public | Yes: recording, your voice or captions, YouTube account |
-| Fri 11 | Codelab "Hot-swap a running QNX process in 30 minutes" (bonus prize) | No |
-| Sat 12 | Devpost text: description, QNX evidence list, build/run block, category | Review |
-| Sun 13 | Final check against the rules list below | Review |
-| Mon 14 | **Submit** | Yes |
+- A QNX security policy (`secpol`). Least privilege uses uids and abilities instead.
+- Real hardware, and a side-by-side run on Linux PREEMPT_RT.
+- A twin that differs from the plant.
+- A high-resolution call budget inside `pitstopd`. It works in the codelab, but not yet reliably in the supervisor.
 
-## Before recording
+## Before recording or measuring
 
-Reboot the QNX VM (`host/wsl/pitstop.sh down && host/wsl/pitstop.sh up && host/wsl/pitstop.sh deploy`): timing degrades after hours of VM uptime (docs/ANALYSIS.md). Plug in the laptop and close heavy apps.
-
-## Video script (2:50)
-
-1. **0:00–0:15, problem.** "A ventilator, a factory robot, a car: you can't reboot them to update the controller." The robot balancing on the dashboard, QNX shell visible.
-2. **0:15–0:45, the PitStop upgrade.** `echo deploy balance_v2 > /dev/pitstop`. The ghost robot appears and runs its 24 s test at 4× speed (kicks, side wind, a hard kick, settle), then sync and swap. The "ticks without control" counter stays at 0.
-3. **0:45–1:10, bad releases.** Sign-flip: the ghost falls, the real robot never notices. Time bomb: promoted, then rolled back within the same tick. `kill -9`: the standby takes over in the same tick.
-4. **1:10–1:25, baseline.** The same upgrade done the usual way: 1.5 s without control; the robot falls in most runs (retake if it survives, and say so).
-5. **1:25–2:20, the AI pit crew.** Click "hold the centre in wind" with the wind on and the cart drifting about 1 m. Code streams in from the local model, then sandbox, qcc, ghost lap, swap; the cart returns to centre (0.98 → 0.04 m). Then type "log every reading to a file": the sandbox blocks it, and the robot never notices.
-6. **2:20–2:40, why QNX.** One binary at two priorities (`pidin`: 60 vs 30), message passing with a 300 µs budget, resource managers.
-7. **2:40–2:50, close.** "68 AI-written controllers, 0 falls." Repository URL.
+Reboot the QNX VM (`host/wsl/pitstop.sh down && host/wsl/pitstop.sh up && host/wsl/pitstop.sh deploy`). Timing degrades after hours of VM uptime ([`ANALYSIS.md`](ANALYSIS.md)). Plug in the laptop and close heavy apps: a game running on the laptop caused stalls over 100 ms.
 
 ## Submission checklist (from the official rules)
 
-- [ ] New public GitHub repository created during the submission period, MIT `LICENSE` detected in About
-- [x] Build and run instructions naming QNX SDP 8.0, QEMU x86_64 target, qcc toolchain (README, SETUP)
-- [x] The repo shows it really builds and runs: Makefile using qcc, `docs/evidence/` (binaries are QNX ELF, target `uname`, smoke test, timing, AI evaluation)
-- [ ] Text description listing the QNX-specific files and functions (README "Why QNX" is the source)
-- [ ] Video under 3 minutes, public on YouTube, no copyrighted music, no third-party trademarks
-- [ ] Category: Robotics & Medical
-- [ ] Optional: codelab URL for the bonus prize
+- [x] Public GitHub repository created during the submission period, with an MIT `LICENSE`
+- [x] Build and run instructions naming QNX SDP 8.0, the QEMU x86_64 target and the qcc toolchain ([`SETUP.md`](SETUP.md))
+- [x] Evidence that it builds and runs on QNX: Makefile using qcc, and [`docs/evidence/`](evidence/) (QNX ELF binaries, target `uname`, smoke test, timing, AI evaluation)
+- [x] Text description listing the QNX-specific files and functions ([`DEVPOST.md`](DEVPOST.md), README)
+- [ ] Video under 3 minutes, public on YouTube, no copyrighted music, no third-party trademarks (**you**: upload, check the duration shows under 3:00)
+- [ ] Devpost form filled in from [`DEVPOST.md`](DEVPOST.md), with the YouTube link (**you**)
+- [ ] Category: Robotics & Medical; bonus fields: codelab URL <https://pitstop-iota-sepia.vercel.app/codelab> (**you**)
 - [x] Nothing from the UI mock in the video or the evidence

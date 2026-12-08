@@ -13,9 +13,9 @@
   css.textContent = `
   #rp-bar { position: fixed; left: 50%; top: 10px; transform: translateX(-50%); z-index: 9999; display: flex; gap: 14px;
     align-items: center; padding: 8px 16px; border-radius: 999px; background: rgba(15,23,42,.92); color: #e2e8f0;
-    font: 600 13px "Segoe UI", system-ui, sans-serif; white-space: nowrap; box-shadow: 0 8px 30px rgba(0,0,0,.45); border: 1px solid #334155; }
+    font: 600 13px "Segoe UI", system-ui, sans-serif; flex-wrap: wrap; justify-content: center; max-width: calc(100vw - 20px); box-shadow: 0 8px 30px rgba(0,0,0,.45); border: 1px solid #334155; }
   #rp-bar b { color: #fbbf24; letter-spacing: 1px; }
-  #rp-bar .now { color: #67e8f9; font-family: ui-monospace, Consolas, monospace; min-width: 210px; }
+  #rp-bar .now { color: #67e8f9; font-family: ui-monospace, Consolas, monospace; }
   #rp-bar button { all: unset; cursor: pointer; padding: 3px 10px; border-radius: 999px; border: 1px solid #475569; }
   #rp-bar button.on { background: #2563eb; border-color: #2563eb; color: #fff; }
   #rp-bar a { color: #93c5fd; }

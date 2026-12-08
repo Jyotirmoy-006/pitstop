@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build, deploy to the running QNX target, run the 10-scenario test, print the target's event log.
+# Build, deploy to the running QNX target, run the 16-scenario test, print the target's event log.
 # Usage: host/wsl/verify.sh [--no-build]
 # SPDX-License-Identifier: MIT
 set -uo pipefail

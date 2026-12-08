@@ -276,6 +276,7 @@
         <button class="key bad" data-cmd="deploy v3_slow">v3 slow</button>
         <button class="key bad" data-cmd="deploy v3_timebomb">v3 time-bomb</button>
         <button class="key bad" data-cmd="deploy v3_drift">v3 drift</button>
+        <button class="key bad" data-cmd="deploy v3_wear" title="passes every test, then its gains fade in service: the 12° guard catches it">v3 wear</button>
         <button class="key bad" data-cmd="deploy v3_rogue" title="balances well, but tries to open /dev/cartpole and drive the motor itself">v3 rogue</button>
       </div>
       <div class="bay2"><span class="label"><span class="num">3</span>Chaos</span>
@@ -432,6 +433,9 @@ const BANNERS = [
   [/^GUARD: (.+?) drove the robot to (-?[\d.]+) deg/, 3, (m) => ["GUARD", `${m[1]} reached ${m[2]}° after its watch · hard limit 12°, standby took over`]],
   [/^(.+?) DIED at tick (\d+)/, 2, (m) => ["FAILOVER", `${m[1]} died · standby took over in the same tick`]],
   [/missed 3 deadlines/, 2, () => ["FAILOVER", "active controller missed 3 deadlines · standby took over"]],
+  [/^(.+?) missed too many deadlines .*?worst call (\d+) us/, 2, (m) => ["FAILOVER", `${m[1]} was late too often (worst call ${m[2]} µs) · standby took over`]],
+  [/^SECURITY: dashboard API: (.+)/, 3, () => ["ACCESS DENIED", "a process on the target tried to command the robot through the dashboard · refused"]],
+  [/^robot connection lost; reconnected/, 2, () => ["DRIVER RESTARTED", "plantd was restarted by SLM · the live loop reconnected · control kept"]],
   [/^SECURITY: (.+?) tried to open \/dev\/cartpole/, 3, (m) => ["ACCESS DENIED", `${m[1]} tried to drive the motor around PitStop · QNX refused it (actuator is root-only)`]],
   [/^RECOVERED: pitstopd restarted/, 2, () => ["PITSTOPD RESTARTED", "SLM brought the supervisor back · safety net holds the robot · redeploying the last good controller"]],
   [/robot had NO controller for (\d+) ms -> it fell/, 3, (m) => ["ROBOT DOWN", `naive restart: ${m[1]} ms without a controller`]],

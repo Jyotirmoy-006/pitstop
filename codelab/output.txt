@@ -1,10 +1,19 @@
-server: pid 10620954 chid 1, every 200-th request takes 3000 us
-     pid tid name               prio STATE         
-10620954   1 server              50r RECEIVE       
-client: 5000 calls, 4933 answered, 67 timed out, worst call 1194 us, 72 calls held the loop past the 300 us budget
-client: 5000 calls, 4979 answered, 21 timed out, worst call 3085 us, 25 calls held the loop past the 2000 us budget
-server: pid 10682395 chid 1 (_NTO_CHF_UNBLOCK), every 200-th request takes 3000 us
-     pid tid name               prio STATE         
-10682395   1 server              50r RECEIVE       
-client: 5000 calls, 5000 answered, 0 timed out, worst call 3122 us, 26 calls held the loop past the 300 us budget
+### clock tick on this target
   nsec_inc:000f4240
+
+### A. server without _NTO_CHF_UNBLOCK, 300 us budget (TimerTimeout)
+server: pid 24186907 chid 1, every 200-th request takes 3000 us
+--- pidin while the client runs:
+     pid tid name               prio STATE         
+24186907   1 server              50r RECEIVE       
+client: 5000 calls, 4944 answered, 56 timed out, worst call 1173 us, 62 calls held the loop past the 300 us budget
+
+### B. same server, 2000 us budget (TimerTimeout)
+client: 5000 calls, 4981 answered, 19 timed out, worst call 3074 us, 25 calls held the loop past the 2000 us budget
+
+### C. same server, 300 us budget, high-resolution timer (step 7)
+client: 5000 calls, 4919 answered, 81 timed out, worst call 705 us, 85 calls held the loop past the 300 us budget
+
+### D. server WITH _NTO_CHF_UNBLOCK (-u), 300 us budget (TimerTimeout)
+server: pid 24256540 chid 1 (_NTO_CHF_UNBLOCK), every 200-th request takes 3000 us
+client: 5000 calls, 5000 answered, 0 timed out, worst call 3134 us, 26 calls held the loop past the 300 us budget

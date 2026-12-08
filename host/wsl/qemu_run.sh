@@ -14,8 +14,12 @@ cd "$VM"
 
 case "${1:-status}" in
 start)
-    if [ -f output/qemu.pid ] && kill -0 "$(cat output/qemu.pid)" 2>/dev/null; then
-        echo "already running (pid $(cat output/qemu.pid))"; exit 0
+    # never boot a second VM on the same disk (it skews timing and can corrupt the disk):
+    # look for the process itself, not only the pid file, which can be stale
+    running="$(pgrep -f "qemu-system-x86_64 .*-drive file=output/disk-qemu.vmdk" | head -1 || true)"
+    if [ -n "$running" ]; then
+        echo "$running" > output/qemu.pid
+        echo "already running (pid $running)"; exit 0
     fi
     accel=(-cpu max)
     [ -w /dev/kvm ] && accel=(--enable-kvm -cpu host)
@@ -35,6 +39,8 @@ start)
     ;;
 stop)
     if [ -f output/qemu.pid ]; then kill "$(cat output/qemu.pid)" 2>/dev/null || true; rm -f output/qemu.pid; fi
+    pkill -f "qemu-system-x86_64 .*-drive file=output/disk-qemu.vmdk" 2>/dev/null || true   # any stray instance
+    sleep 1
     echo stopped
     ;;
 status)

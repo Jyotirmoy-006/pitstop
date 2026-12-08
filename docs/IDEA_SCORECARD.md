@@ -55,7 +55,7 @@ There are 3,773 participants. These spaces are crowded:
   - Two resource managers: `/dev/cartpole` and `/dev/pitstop`, which you can drive with `echo` and `cat`.
   - Timer pulses, `ThreadCtl` run masks, `slog2`, and `posix_spawn` with scheduling attributes.
   - Kernel-enforced identity: `ctp->info.pid` must match the registering pid.
-- **P3 = 9.** The hand-off happens between two 1 ms ticks. The demo shows 0 ticks without a motor command across an upgrade, under a CPU storm. (Later measurement: individual periods can still stall by up to 5 ms in QEMU; see ANALYSIS.md.)
+- **P3 = 9.** The hand-off happens between two 1 ms ticks. The demo shows 0 ticks without a motor command across an upgrade, under a CPU storm. (Later measurement: individual periods can still stall by several milliseconds in QEMU; see ANALYSIS.md.)
 - **P4 = 9.** A translucent *ghost robot* drives a scripted test next to the real one. A broken release topples the ghost while the real robot stays upright. Then the naive restart baseline drops the real robot on camera.
 - **P5 = 7.** The digital-twin ghost lap is the creative angle. A stretch goal (Day 7) adds an "AI pit crew": a local LLM writes a candidate controller, and PitStop is what makes it safe to try on a live robot. That treats AI as a source of *software updates*, which is different from the crowded "AI sends commands" pattern.
 - **P6 = 9.** These systems cannot simply stop:
