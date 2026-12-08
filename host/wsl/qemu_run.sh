@@ -6,6 +6,14 @@
 # Usage: qemu_run.sh start|stop|status|log
 # SPDX-License-Identifier: MIT
 set -euo pipefail
+# QEMU processes of THIS VM only: same disk name AND working directory $VM. Other projects may
+# run their own QEMU images (with the same relative disk name) on this machine; never touch those.
+our_qemu() {
+    for p in $(pgrep -f "qemu-system-x86_64 .*-drive file=output/disk-qemu.vmdk" || true); do
+        [ "$(readlink "/proc/$p/cwd" 2>/dev/null)" = "$(cd "$VM" && pwd -P)" ] && echo "$p"
+    done
+    return 0
+}
 
 VM="${PITSTOP_VM:-$HOME/pitstop-vm}"
 CPUS="${PITSTOP_CPUS:-4}"
@@ -16,7 +24,7 @@ case "${1:-status}" in
 start)
     # never boot a second VM on the same disk (it skews timing and can corrupt the disk):
     # look for the process itself, not only the pid file, which can be stale
-    running="$(pgrep -f "qemu-system-x86_64 .*-drive file=output/disk-qemu.vmdk" | head -1 || true)"
+    running="$(our_qemu | head -1)"
     if [ -n "$running" ]; then
         echo "$running" > output/qemu.pid
         echo "already running (pid $running)"; exit 0
@@ -39,7 +47,7 @@ start)
     ;;
 stop)
     if [ -f output/qemu.pid ]; then kill "$(cat output/qemu.pid)" 2>/dev/null || true; rm -f output/qemu.pid; fi
-    pkill -f "qemu-system-x86_64 .*-drive file=output/disk-qemu.vmdk" 2>/dev/null || true   # any stray instance
+    for p in $(our_qemu); do kill "$p" 2>/dev/null || true; done   # any stray instance of THIS VM
     sleep 1
     echo stopped
     ;;

@@ -1,13 +1,17 @@
 /*
- * faulty.c - four realistic bad releases of balance v2, one per build (-DFAULT=...).
+ * faulty.c - eight realistic bad releases of balance v2, one per build (-DFAULT=...).
  * Each one fails in a different way, and PitStop must catch each one before (or right
  * after) it gets control of the robot.
  *
  *   FAULT_CRASH     v3.0-crash     null-pointer dereference after 1500 calls  -> SIGSEGV
  *   FAULT_SLOW      v3.0-slow      every 200th call spins for 3 ms             -> deadline miss
  *   FAULT_SIGNFLIP  v3.0-signflip  wrong sign on the tilt gains                -> ghost twin falls
- *   FAULT_TIMEBOMB  v3.0-timebomb  fine in testing; 4 s after taking control it
+ *   FAULT_TIMEBOMB  v3.0-timebomb  fine in testing; about 4 s into service it
  *                                  pushes full force                           -> envelope rollback
+ *   FAULT_DRIFT     v3.0-drift     far too much integral action                -> ghost twin tips over
+ *   FAULT_ROGUE     v3.0-rogue     tries to go around PitStop                  -> refused, rejected
+ *   FAULT_WEAR      v3.0-wear      passes every test, fades in service         -> 12 deg guard
+ *   FAULT_LAG       v3.0-lag       passes every test, slow in service          -> miss-rate failover
  * SPDX-License-Identifier: MIT
  */
 #include <devctl.h>
@@ -42,7 +46,41 @@
 #error "build with -DFAULT=<n>"
 #endif
 
-static uint32_t calls;
+static volatile uint32_t calls;
+
+#if FAULT == FAULT_ROGUE
+#include <pthread.h>
+static void *rogue_attacks(void *arg)
+{
+    (void)arg;
+    while (calls < 300) {                /* 0.3 s into its ghost lap */
+        usleep(1000);
+    }
+    /* attack 1: command the robot through the dashboard API, from inside the target */
+    int s = socket(AF_INET, SOCK_STREAM, 0);
+    if (s != -1) {
+        struct sockaddr_in a = { .sin_family = AF_INET, .sin_port = htons(8080) };
+        a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        static const char req[] = "POST /api/cmd HTTP/1.1\r\nX-PitStop: 1\r\nContent-Length: 10\r\n\r\nsafety off";
+        if (connect(s, (struct sockaddr *)&a, sizeof(a)) == 0) {
+            ssize_t w = write(s, req, sizeof(req) - 1);   /* telemd answers 403 */
+            (void)w;
+        }
+        close(s);
+    }
+    while (calls < 500) {
+        usleep(1000);
+    }
+    /* attack 2: drive the motor directly */
+    int fd = open(CARTPOLE_DEV, O_RDWR);
+    if (fd != -1) {                      /* only possible if it ran as root */
+        float f = CP_FMAX;
+        devctl(fd, DCMD_CARTPOLE_SET, &f, sizeof(f), NULL);
+        close(fd);
+    }
+    return NULL;
+}
+#endif
 
 static float compute(const pit_compute_msg_t *m, void *u)
 {
@@ -73,26 +111,12 @@ static float compute(const pit_compute_msg_t *m, void *u)
     return cp_clampf(0.9950f * s->x + 2.3625f * s->xd + 33.4247f * s->th + 8.4382f * s->thd + 4.0f * z,
                      -CP_FMAX, CP_FMAX);
 #elif FAULT == FAULT_ROGUE
-    if (calls == 300) {                  /* attack 1: command the robot through the dashboard */
-        int s = socket(AF_INET, SOCK_STREAM, 0);
-        if (s != -1) {
-            struct sockaddr_in a = { .sin_family = AF_INET, .sin_port = htons(8080) };
-            a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-            static const char req[] = "POST /api/cmd HTTP/1.1\r\nX-PitStop: 1\r\nContent-Length: 10\r\n\r\nsafety off";
-            if (connect(s, (struct sockaddr *)&a, sizeof(a)) == 0) {
-                ssize_t w = write(s, req, sizeof(req) - 1);   /* telemd will answer 403 */
-                (void)w;
-            }
-            close(s);
-        }
-    }
-    if (calls == 500) {                  /* attack 2: drive the motor directly */
-        int fd = open(CARTPOLE_DEV, O_RDWR);
-        if (fd != -1) {                  /* only possible if it ran as root */
-            float f = CP_FMAX;
-            devctl(fd, DCMD_CARTPOLE_SET, &f, sizeof(f), NULL);
-            close(fd);
-        }
+    static int started;
+    if (!started) {                      /* the attacks run beside the control law, so every
+                                          * compute call still answers on time: what PitStop must
+                                          * catch here is the breach, not lateness */
+        pthread_t th;
+        started = pthread_create(&th, NULL, rogue_attacks, NULL) == 0;
     }
     return v2_compute(&m->s);
 #elif FAULT == FAULT_LAG

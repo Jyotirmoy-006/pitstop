@@ -1,9 +1,9 @@
-# host/restart_test.py 6, 2026-12-08 13:34 UTC, QNX 8.0 x86_64 in QEMU/KVM, VM BootTime:Dec 08 13:14:23 UTC 2026
-restart test, 2026-12-08 13:34 UTC, 6 runs each; 'cut' = physics steps (ms) with the motor cut, counted by plantd
-kill -9 pitstopd run 1: back after 0.1 s, motor cut 0 ms, peak tilt 0.5 deg (30 Hz), fallen False
-kill -9 pitstopd run 2: back after 0.1 s, motor cut 0 ms, peak tilt 0.6 deg (30 Hz), fallen False
-kill -9 pitstopd run 3: back after 0.1 s, motor cut 0 ms, peak tilt 0.8 deg (30 Hz), fallen False
-kill -9 pitstopd run 4: back after 0.1 s, motor cut 0 ms, peak tilt 0.6 deg (30 Hz), fallen False
+# host/restart_test.py 6, 2026-12-08 15:33 UTC, QNX 8.0 x86_64 in QEMU/KVM, VM BootTime:Dec 08 15:30:29 UTC 2026
+restart test, 2026-12-08 15:33 UTC, 6 runs each; 'cut' = physics steps (ms) with the motor cut, counted by plantd
+kill -9 pitstopd run 1: back after 0.1 s, motor cut 0 ms, peak tilt 0.7 deg (30 Hz), fallen False
+kill -9 pitstopd run 2: back after 0.1 s, motor cut 0 ms, peak tilt 0.7 deg (30 Hz), fallen False
+kill -9 pitstopd run 3: back after 0.1 s, motor cut 0 ms, peak tilt 0.5 deg (30 Hz), fallen False
+kill -9 pitstopd run 4: back after 0.1 s, motor cut 0 ms, peak tilt 0.5 deg (30 Hz), fallen False
 kill -9 pitstopd run 5: back after 0.1 s, motor cut 0 ms, peak tilt 0.6 deg (30 Hz), fallen False
 kill -9 pitstopd run 6: back after 0.1 s, motor cut 0 ms, peak tilt 0.7 deg (30 Hz), fallen False
 kill -9 pitstopd: 6 runs, 0 falls, motor cut per run (ms): [0, 0, 0, 0, 0, 0]

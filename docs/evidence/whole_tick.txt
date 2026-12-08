@@ -1,10 +1,10 @@
-# host/reality_qnx.py 60, v2 in control, 2026-12-08 13:17 UTC, QNX 8.0 x86_64 in QEMU/KVM, VM BootTime:Dec 08 13:14:23 UTC 2026
-window: 60 s, 59996 ticks (999.8 Hz on the guest clock)
-whole tick (wake -> motor written): p99 88 us, max 452 us   (deadline 1000 us)
-controller round trip: p99 20 us, max 420 us   (budget 300 us)
+# host/reality_qnx.py 60, v1 in control, 2026-12-08 15:39 UTC, QNX 8.0 x86_64 in QEMU/KVM, VM BootTime:Dec 08 15:30:29 UTC 2026
+window: 60 s, 59976 ticks (1000.0 Hz on the guest clock)
+whole tick (wake -> motor written): p99 134 us, max 701 us   (deadline 1000 us)
+controller round trip: p99 70 us, max 342 us   (budget 300 us)
 ticks without any controller:   +0
 late answers covered same tick: +0
 actuator, skipped updates:      +0 steps (0.000% of steps)
 actuator, motor-cut steps:      +0
-ticks >0.5 ms off schedule:     +26
+ticks >0.5 ms off schedule:     +11
 robot fallen: False, max tilt 1.28 deg

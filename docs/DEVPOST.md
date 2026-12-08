@@ -72,8 +72,8 @@ The AI pit crew, the evaluation and the simulation checks are Python on the host
   - a lagging one failed over;
   - `kill -9` on a controller, on PitStop itself and on the robot's driver.
 - **0 steps with the motor cut** while PitStop was in charge, counted by the robot's actuator, not by PitStop.
-- **Whole control tick, wake to motor written:** p99 88 µs, max 452 µs, against the 1 ms deadline. Timer jitter p99 is 220 µs, and the worst single periods are set by host stalls in QEMU (we report them).
-- **AI pit crew:** 7 of 9 goals met in the last evaluation, and **0 falls across 103 AI-written controllers**.
+- **Whole control tick, wake to motor written:** p99 88–134 µs across runs (134 µs, max 701 µs, in the latest), against the 1 ms deadline. Timer jitter p99 is 245 µs, and the worst single periods are set by host stalls in QEMU (we report them).
+- **AI pit crew:** 7 of 9 goals met in the last evaluation, and **0 falls across 104 AI-written controllers**.
 
 ## What we learned
 

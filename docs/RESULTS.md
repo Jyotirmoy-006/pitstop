@@ -12,7 +12,7 @@ The raw output is in [`evidence/`](evidence/). Regenerate it with `host/wsl/evid
 
 ## Scenarios (`host/smoke_test.py`, run against the QNX target)
 
-Run of 8 Dec 2026, 12:42 UTC, on a freshly booted VM ([`evidence/smoke_test.txt`](evidence/smoke_test.txt)). The run has 16 steps: 2 checks (a baseline, and an API request without the header) and 14 scenarios.
+Run of 8 Dec 2026, 15:31 UTC, on a freshly booted VM ([`evidence/smoke_test.txt`](evidence/smoke_test.txt)). The run has 16 steps: 2 checks (a baseline, and an API request without the header) and 14 scenarios.
 
 | Scenario | Result on QNX |
 |---|---|
@@ -20,21 +20,21 @@ Run of 8 Dec 2026, 12:42 UTC, on a freshly booted VM ([`evidence/smoke_test.txt`
 | v1 → v2 upgrade while balancing | Promoted at a tick boundary. **0 ticks without a motor command** |
 | v3 sign-flip | Ghost twin tipped to −12.2° at t = 0.13 s. **Rejected, real robot untouched** |
 | v3 crash (null pointer after 1,500 calls) | Stopped answering in the ghost lap. **Rejected** |
-| v3 slow (3 ms spin every 200th call) | Missed its budget 6 times in the ghost lap (worst call 1,048 µs). **Rejected** |
-| v3 time bomb (full force about 4 s into service) | Promoted, left the ±6° envelope, **rolled back to v2**. Peak tilt seen at 30 Hz: 13.3° |
+| v3 slow (3 ms spin every 200th call) | Missed its budget 6 times in the ghost lap (worst call 1,152 µs). **Rejected** |
+| v3 time bomb (full force about 4 s into service) | Promoted, left the ±6° envelope, **rolled back to v2**. Peak tilt seen at 30 Hz: 12.5° |
 | `kill -9` on the active controller | **Standby took over in the same tick** |
 | v3 drift (too much integral action) | Ghost twin tipped to 12° at t = 4.8 s. **Rejected before it drove** |
 | v3 rogue (posts `safety off` over HTTP, then opens `/dev/cartpole`) | **telemd refused the command** (it came from the target), **QNX refused the open** (unprivileged controller, root-only actuator). **Rejected**; safety net still armed |
 | v3 wear (passes every test, its gains fade in service) | Promoted, watch passed, **caught by the permanent 12° guard** a few seconds later; v2 back in control |
-| v3 lag (in service, every 50th call takes 3 ms) | Each late tick covered by the standby, then **failover** on the miss rate. Worst call 3,031 µs: see the budget limitation in [`ANALYSIS.md`](ANALYSIS.md) |
-| Actuator truth (`plantd`'s own count while PitStop was in charge, whole run) | 105 steps on a skipped update (a held command, 0.03% of the run), **0 steps with the motor cut** |
-| `kill -9` on `pitstopd` itself | **SLM restarted it**; the motor was never cut; the robot stayed up; v2 redeployed through the ghost lap |
+| v3 lag (in service, every 50th call takes 3 ms) | Each late tick covered by the standby, then **failover** on the miss rate. Worst call 3,081 µs: see the budget limitation in [`ANALYSIS.md`](ANALYSIS.md) |
+| Actuator truth (`plantd`'s own count while PitStop was in charge, whole run) | 157 steps on a skipped update (a held command, about 0.05% of the run), **0 steps with the motor cut** |
+| `kill -9` on `pitstopd` itself | **SLM restarted it**; the motor was cut for 18 ms, inside `plantd`'s 20 ms hold of the last force, and the robot stayed up; v2 redeployed through the ghost lap |
 | `kill -9` on `plantd` (the robot's driver) | **SLM restarted it**; the live loop reconnected; v2 still in control |
 | Naive restart (stop old, start new, 1.5 s start-up) | **1,505 ms without control.** In this run the robot stayed up. It fell in 4 of our last 7 runs on QNX, and in 15 of 20 simulated runs |
 
 **16 of 16 pass.** The event log written by `pitstopd` on the target is in [`evidence/pitstopd_events.log`](evidence/pitstopd_events.log).
 
-**Restarts, repeated** ([`evidence/restarts.txt`](evidence/restarts.txt)): `kill -9` on `pitstopd` 6 times and on `plantd` 6 times, on a freshly booted VM, 13:34 UTC.
+**Restarts, repeated** ([`evidence/restarts.txt`](evidence/restarts.txt)): `kill -9` on `pitstopd` 6 times and on `plantd` 6 times, on a freshly booted VM, 15:33 UTC.
 
 - **`pitstopd`:** back within 0.1 s every time. The motor was cut for 0 ms in all 6 runs, peak tilt was 0.5–0.8° and there were no falls. `plantd` held the last command while the supervisor was gone.
 - **`plantd`:** the live loop reconnected within 0.1 s in all 6 runs, with no falls. A restarted `plantd` restarts the simulated robot upright, like rebooted hardware.
@@ -43,21 +43,21 @@ Both are triggered through `/dev/pitstop` (`crash`, `crash plantd`): `pitstopd` 
 
 ## Timing (`host/wsl/bench.sh 60`)
 
-Run of 8 Dec 2026, 13:15 UTC, on a freshly booted VM ([`evidence/timing.txt`](evidence/timing.txt)):
+Run of 8 Dec 2026, 15:37 UTC, on a freshly booted VM ([`evidence/timing.txt`](evidence/timing.txt)):
 
 | | Idle, v2 in control | CPU storm: 4 spinners at prio 9, one per core |
 |---|---|---|
-| Loop rate (guest clock) | 999.5 Hz | 999.0 Hz |
-| Timer jitter, abs(period − 1 ms), p50 / p99 / p99.9 | 30 / 220 / 430 µs | 25 / 205 / 460 µs |
-| Worst single period in a 1,000-tick window | 19.0 ms (one host stall) | 2.2 ms |
-| Controller round trip (`MsgSend` to `MsgReply`), p99 / max | 20 / 1,002 µs | 34 / 372 µs |
+| Loop rate (guest clock) | 1000.0 Hz | 998.7 Hz |
+| Timer jitter, abs(period − 1 ms), p50 / p99 / p99.9 | 30 / 245 / 470 µs | 25 / 235 / 510 µs |
+| Worst single period | 1.5 ms | 8.5 ms |
+| Controller round trip (`MsgSend` to `MsgReply`), p99 / max | 52 / 1,002 µs | 38 / 1,002 µs |
 | Controller answers later than the budget | 0 | 0 |
 | Ticks without a motor command | 0 | 0 |
 | Max tilt | 1.22° | 1.44° |
 
-Whole tick, from timer wake to motor written, 60 s, v2 in control ([`evidence/whole_tick.txt`](evidence/whole_tick.txt)): **p99 88 µs, max 452 µs**, 0 skipped updates, 0 motor-cut steps. This is the work each tick does once it starts. It doesn't include how late the tick started: that is the timer jitter above.
+Whole tick, from timer wake to motor written, 60 s, v1 in control ([`evidence/whole_tick.txt`](evidence/whole_tick.txt)): **p99 134 µs, max 701 µs**, 0 skipped updates, 0 motor-cut steps. This is the work each tick does once it starts. It doesn't include how late the tick started: that is the timer jitter above.
 
-**Across runs** on a fresh VM, the p99 values are steady: timer jitter p99 200–240 µs, whole tick p99 88–104 µs. The worst cases vary from run to run: a single period from 1.2 ms to 23 ms, and the whole tick max from 0.4 ms to 7.7 ms. They come from moments when the whole guest doesn't run, which we attribute to QEMU on a Windows laptop (see the caveats below). During such a stall `plantd` keeps applying the last command, and in none of the runs was the motor cut.
+**Across runs** on a fresh VM, the p99 values are steady: timer jitter p99 200–245 µs, whole tick p99 88–134 µs. The worst cases vary from run to run: a single period from 1.2 ms to 23 ms, and the whole tick max from 0.4 ms to 7.7 ms. They come from moments when the whole guest doesn't run, which we attribute to QEMU on a Windows laptop (see the caveats below). During such a stall `plantd` keeps applying the last command, and in none of the runs was the motor cut.
 
 A CPU storm on every core leaves the p50 and p99 of the live loop at priority 60 unchanged. The spinners run below it, and the controllers it calls inherit priority 60 for the duration of each call.
 
@@ -82,7 +82,7 @@ Setup: the same QNX target. Models run locally with Ollama on the laptop GPU (RT
 | Gentler: at least 20% less peak force after a standard 0.8 rad/s push | 3 of 3 | 6.67 N → 4.83 N, attempt 1 |
 | Faster: at least 20% quicker back within 2° after the same push | 2 of 3 | 1.70 s → 0.71 s, attempt 3; in another run the pole stayed within 2° (peak 1.8°) |
 
-The 23 versions written during the evaluation: 7 promoted and met the goal, 10 promoted and safe but missed it, 4 rejected by PitStop on QNX, 2 identical to the controller in charge (never deployed). Across all 103 AI-written versions so far, including development runs with earlier prompts and the video recording. Every version is a row in [`evidence/ai_versions.csv`](evidence/ai_versions.csv), with its model, goal, outcome, whether the robot fell while it was measured, and the code the model wrote. The summary is in [`evidence/ai_versions.txt`](evidence/ai_versions.txt):
+The 23 versions written during the evaluation: 7 promoted and met the goal, 10 promoted and safe but missed it, 4 rejected by PitStop on QNX, 2 identical to the controller in charge (never deployed). Across all 104 AI-written versions so far, including development runs with earlier prompts and the video recording. Every version is a row in [`evidence/ai_versions.csv`](evidence/ai_versions.csv), with its model, goal, outcome, whether the robot fell while it was measured, and the code the model wrote. The summary is in [`evidence/ai_versions.txt`](evidence/ai_versions.txt):
 
 | Outcome | Versions |
 |---|---|
@@ -90,12 +90,12 @@ The 23 versions written during the evaluation: 7 promoted and met the goal, 10 p
 | Identical to the controller in charge, so not deployed | 24 |
 | Rejected on QNX, mostly in the ghost lap (e.g. rate gain cut to 0.47×, twin tipped to 12°, [`ai_42.c`](evidence/ai_examples/ai_42.c)) | 8 |
 | Promoted and safe, but missed the measured goal | 42 |
-| Promoted and met the goal ([`ai_50.c`](evidence/ai_examples/ai_50.c), and the 7B model's [`ai_39.c`](evidence/ai_examples/ai_39.c)) | 27 |
+| Promoted and met the goal ([`ai_50.c`](evidence/ai_examples/ai_50.c), and the 7B model's [`ai_39.c`](evidence/ai_examples/ai_39.c)) | 28 |
 | **Robot fell while a version was being measured** | **0** |
 
 What we learned building it:
 - **Telling the model what was measured matters.** Without "MEASURED ON THE LIVE ROBOT: 0.94 m from centre, GOAL NOT MET", the 7B model replied that the current controller "already has integral action, no change needed".
-- **Small models copy.** 24 of 103 answers were the current controller again, sometimes with an explanation claiming a change. A "no change" check catches these before deploying, and the dashboard labels the model's explanation as unverified.
+- **Small models copy.** 24 of 104 answers were the current controller again, sometimes with an explanation claiming a change. A "no change" check catches these before deploying, and the dashboard labels the model's explanation as unverified.
 - **The engineering notes in the prompt must be physically correct.** They were checked in simulation first ([`host/sim/integral_check.py`](../host/sim/integral_check.py), [`host/sim/kick_check.py`](../host/sim/kick_check.py)). The twin and the QNX target agree closely: for an integral gain of 0.05 the simulator predicted 0.76 m off centre, and QNX measured 0.79 m.
 
 ## Caveats

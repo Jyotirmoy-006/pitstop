@@ -192,17 +192,19 @@ def t_rogue():
     pitstopd rejects the candidate."""
     r0 = frame()["rej"]
     cmd("deploy v3_rogue")
-    seen, seen_api, t0, f = False, False, time.time(), None
+    seen, seen_api, why_ok, t0, f = False, False, False, time.time(), None
     while time.time() - t0 < 40:
         f = frame()
         seen |= any(e["m"].startswith("SECURITY") and "cartpole" in e["m"] for e in f.get("ev", []))
         seen_api |= recent(f, "SECURITY: dashboard API")
+        why_ok |= any("rogue" in e["m"] and "reach the motor around PitStop" in e["m"] for e in f.get("ev", []))
         if f["rej"] > r0 and idle(f):
             break
         time.sleep(0.2)
     assert f["rej"] > r0, "rogue controller was not rejected"
     assert seen, "no SECURITY event for the actuator"
     assert seen_api, "no SECURITY event for the dashboard API attempt"
+    assert why_ok, "rejected, but not for the breach (e.g. for lateness)"
     assert f["safety"], "the rogue managed to switch the safety net off"
     assert f["act"] and f["act"]["v"] == "2.0" and not f["fallen"]
     return ("POST 'safety off' from the target refused by telemd, open of /dev/cartpole refused by QNX, "

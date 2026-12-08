@@ -1,19 +1,19 @@
-PitStop  tick 177658  t=177.7 s
+PitStop  tick 768757  t=769.2 s
   active    balance v2.0
   standby   balance v2.0
   candidate -
   phase     idle
-  robot     tilt -0.04 deg  x -0.005 m  force -0.05 N  upright
-  live loop jitter max 337.3 us | MsgSend p99 10.0 us max 22.0 us | misses 0
-  history   promotions 3  rejects 0  rollbacks 0  guard trips 0  failovers 0  safety-net armed
-  actuator  0 steps on a skipped update, 0 steps with the motor cut (while PitStop in charge)
+  robot     tilt -0.07 deg  x +0.001 m  force -0.19 N  upright
+  live loop jitter max 495.3 us | MsgSend p99 10.0 us max 126.0 us | misses 2
+  history   promotions 4  rejects 0  rollbacks 0  guard trips 0  failovers 0  safety-net armed
+  actuator  57 steps on a skipped update, 0 steps with the motor cut (while PitStop in charge)
 
- 2428954   1 data/pitstop/bin/telemd       25f SIGWAITINFO                                
- 3010562   1 data/pitstop/bin/pitstopd     10r RECEIVE        1                           
- 3010562   2 data/pitstop/bin/pitstopd     60f RECEIVE        2                           
- 3010562   3 data/pitstop/bin/pitstopd     30f CONDVAR        (0x1ab799d220)              
- 3010562   4 data/pitstop/bin/pitstopd     10f NANOSLEEP                                  
- 3117076   1 data/pitstop/bin/plantd       60r RECEIVE        1                           
- 3117076   2 data/pitstop/bin/plantd       63f READY                                      
- 3117077   1 data/pitstop/bin/balance_v2   30f RECEIVE        1                           
- 3117079   1 data/pitstop/bin/balance_v2   60f RECEIVE        1                           
+ 3801111   1 data/pitstop/bin/plantd       60r RECEIVE        1                           
+ 3801111   2 data/pitstop/bin/plantd       63f RECEIVE        2                           
+ 3801113   1 data/pitstop/bin/pitstopd     10r RECEIVE        1                           
+ 3801113   2 data/pitstop/bin/pitstopd     60f RECEIVE        2                           
+ 3801113   3 data/pitstop/bin/pitstopd     30f CONDVAR        (0x5180fb0220)              
+ 3801113   4 data/pitstop/bin/pitstopd     10f NANOSLEEP                                  
+ 3801114   1 data/pitstop/bin/telemd       25f SIGWAITINFO                                
+ 4124690   1 data/pitstop/bin/balance_v2   30f RECEIVE        1                           
+ 4128788   1 data/pitstop/bin/balance_v2   60f RECEIVE        1                           
