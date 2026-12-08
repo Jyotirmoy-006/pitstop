@@ -1,0 +1,155 @@
+{
+    "voice":  "en-US-AndrewMultilingualNeural",
+    "rate":  "+10%",
+    "lines":  [
+                  {
+                      "id":  "hook1",
+                      "scene":  "hook",
+                      "text":  "A balancing robot makes a decision a thousand times a second."
+                  },
+                  {
+                      "id":  "hook2",
+                      "scene":  "hook",
+                      "text":  "Miss a few of them, and it falls."
+                  },
+                  {
+                      "id":  "prob1",
+                      "scene":  "problem",
+                      "text":  "How do you update its software? Today, you stop the machine, restart the controller, and hope."
+                  },
+                  {
+                      "id":  "prob2",
+                      "scene":  "problem",
+                      "text":  "But some machines can\u0027t stop. A balancing robot. A surgical arm. A line that runs around the clock."
+                  },
+                  {
+                      "id":  "prob3",
+                      "scene":  "gap",
+                      "text":  "Restart the usual way, and the robot spends a second and a half with nobody in charge. On our test robot, that was often enough to make it fall."
+                  },
+                  {
+                      "id":  "prob4",
+                      "scene":  "gap",
+                      "text":  "And if the new version has a bug, you find out in production."
+                  },
+                  {
+                      "id":  "sol1",
+                      "scene":  "logo",
+                      "text":  "Meet PitStop. Software updates for robots, done like a Formula One pit stop. Fast, rehearsed, and the race never stops."
+                  },
+                  {
+                      "id":  "ghost",
+                      "scene":  "pipeline",
+                      "step":  0,
+                      "text":  "First, a ghost lap. The new controller drives a digital twin of the robot through twenty-four seconds of kicks, wind and sensor noise."
+                  },
+                  {
+                      "id":  "sync",
+                      "scene":  "pipeline",
+                      "step":  1,
+                      "text":  "Then, sync. It shadows the real robot until its answers match."
+                  },
+                  {
+                      "id":  "swap",
+                      "scene":  "pipeline",
+                      "step":  2,
+                      "text":  "Then, the swap, between two ticks of a one kilohertz control loop. Not a single tick without control."
+                  },
+                  {
+                      "id":  "watch",
+                      "scene":  "pipeline",
+                      "step":  3,
+                      "text":  "Then, the watch. The old version stays warm, ready to take back control on the spot. And a permanent guard never leaves."
+                  },
+                  {
+                      "id":  "build1",
+                      "scene":  "build",
+                      "text":  "We built PitStop in December twenty twenty-six on QNX eight, the real-time OS inside cars, medical devices and robots."
+                  },
+                  {
+                      "id":  "build2",
+                      "scene":  "arch",
+                      "text":  "Each controller is its own process. QNX message passing carries every reading and command, while priorities, timer pulses and CPU pinning keep the loop on time."
+                  },
+                  {
+                      "id":  "build3",
+                      "scene":  "arch",
+                      "text":  "All on this laptop, in a QNX virtual machine. No extra hardware."
+                  },
+                  {
+                      "id":  "demo0",
+                      "scene":  "demo",
+                      "clip":  "intro",
+                      "text":  "Here is the prototype, running live on QNX."
+                  },
+                  {
+                      "id":  "demo1",
+                      "scene":  "demo",
+                      "clip":  "deploy",
+                      "text":  "We deploy version two. Ghost lap, sync, swap. The robot never notices."
+                  },
+                  {
+                      "id":  "demo2",
+                      "scene":  "demo",
+                      "clip":  "crash",
+                      "text":  "Now, the bad releases. A version that crashes is caught on the twin."
+                  },
+                  {
+                      "id":  "demo3",
+                      "scene":  "demo",
+                      "clip":  "drift",
+                      "text":  "One that slowly drifts away is rejected before it ever drives the robot."
+                  },
+                  {
+                      "id":  "demo4",
+                      "scene":  "demo",
+                      "clip":  "timebomb",
+                      "text":  "A time bomb passes every test, then goes wrong once it\u0027s in charge. PitStop rolls it back within milliseconds."
+                  },
+                  {
+                      "id":  "demo5",
+                      "scene":  "demo",
+                      "clip":  "storm",
+                      "text":  "Flood every CPU core with work, and kick the robot. The control loop keeps its deadline."
+                  },
+                  {
+                      "id":  "demo6",
+                      "scene":  "demo",
+                      "clip":  "kill",
+                      "text":  "Kill the active controller outright. The standby takes over in the same tick."
+                  },
+                  {
+                      "id":  "demo7",
+                      "scene":  "demo",
+                      "clip":  "naive",
+                      "text":  "For comparison, the usual restart. A second and a half without control, and down it goes."
+                  },
+                  {
+                      "id":  "ai1",
+                      "scene":  "demo",
+                      "clip":  "ai",
+                      "text":  "Finally, the AI pit crew. Ask for a goal in plain words. A local model writes a controller, a sandbox checks it, QNX compiles it, and PitStop decides if it may drive."
+                  },
+                  {
+                      "id":  "ai2",
+                      "scene":  "demo",
+                      "clip":  "ai_end",
+                      "text":  "Across seventy-five AI-written versions in our tests, the robot never fell."
+                  },
+                  {
+                      "id":  "imp1",
+                      "scene":  "impact",
+                      "text":  "For robot makers: updates without downtime. For hospitals and factories: fixes without stopping. For AI-written code: a safe place to try."
+                  },
+                  {
+                      "id":  "imp2",
+                      "scene":  "numbers",
+                      "text":  "Zero ticks without control. Zero motor cuts. A whole control tick in a hundred and four microseconds, ninety-nine times in a hundred."
+                  },
+                  {
+                      "id":  "outro",
+                      "scene":  "outro",
+                      "text":  "PitStop. Change the controller. Never stop the robot."
+                  }
+              ]
+}
