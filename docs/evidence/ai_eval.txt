@@ -1,19 +1,19 @@
-AI pit crew evaluation, 2026-12-06 05:32 UTC
+AI pit crew evaluation, 2026-12-08 06:29 UTC
 target: QNX 8.0 x86_64 in QEMU/KVM; models: fast qwen2.5-coder:3b, last attempt qwen2.5-coder:7b
 each run: fresh demo (balance v1.0 in control), one preset goal, up to 3 attempts
 
-centre  run 1: MET     attempt 1/3  mean |x| 0.040 m with 1 N side wind (goal < 0.3 m; before this version 0.982 m)
-centre  run 2: missed  attempt 3/3  gave up after 3 attempts; ai v53 stays in control
-centre  run 3: MET     attempt 1/3  mean |x| 0.036 m with 1 N side wind (goal < 0.3 m; before this version 0.983 m)
-gentle  run 1: missed  attempt 3/3  gave up after 3 attempts; ai v58 stays in control
-gentle  run 2: MET     attempt 2/3  peak force after a standard kick 4.71 N (goal <= 4.86 N; before this version 4.86 N)
-gentle  run 3: MET     attempt 1/3  peak force after a standard kick 4.84 N (goal <= 5.10 N; before this version 6.37 N)
-kicks   run 1: MET     attempt 1/3  back within 2 deg 0.00 s after a standard kick (goal <= 1.53 s; before this version 1.92 s)
-kicks   run 2: missed  attempt 3/3  gave up after 3 attempts; ai v65 stays in control
-kicks   run 3: MET     attempt 3/3  back within 2 deg 1.43 s after a standard kick (goal <= 1.50 s; before this version 2.17 s)
+centre  run 1: MET     attempt 3/3  mean |x| 0.061 m with 1 N side wind (goal < 0.3 m; before this version 1.022 m)
+centre  run 2: missed  attempt 3/3  gave up after 3 attempts; balance v1.0 stays in control
+centre  run 3: MET     attempt 1/3  mean |x| 0.032 m with 1 N side wind (goal < 0.3 m; before this version 0.991 m)
+gentle  run 1: MET     attempt 3/3  peak force after a standard kick 4.60 N (goal <= 5.50 N; before this version 7.08 N)
+gentle  run 2: MET     attempt 1/3  peak force after a standard kick 4.83 N (goal <= 5.34 N; before this version 6.67 N)
+gentle  run 3: MET     attempt 3/3  peak force after a standard kick 4.56 N (goal <= 5.56 N; before this version 6.85 N)
+kicks   run 1: missed  attempt 3/3  gave up after 3 attempts; ai v97 stays in control
+kicks   run 2: MET     attempt 3/3  the pole never left the 2 deg band after a standard kick (max 1.8 deg) (goal <= 1.45 s; before this version 1.78 s)
+kicks   run 3: MET     attempt 3/3  back within 2 deg 0.71 s after a standard kick (goal <= 1.42 s; before this version 1.70 s)
 
-Every controller written during this evaluation (from ai v51):
-  18 versions: 10 goal not met, 6 promoted, 2 no change
+Every controller written during this evaluation (from ai v81):
+  23 versions: 10 goal not met, 7 promoted, 4 rejected, 2 no change
   robot fell during a goal measurement: 0
-QNX target since boot of pitstopd: 4 promotions, 0 rejections, 0 rollbacks, 0 failovers
-  ticks without any controller: 0    live deadline misses: 22    robot fallen now: False
+QNX counters since pitstopd last started (each run restarts it, so this is the last run only): 4 promotions, 0 rejections, 0 rollbacks, 0 failovers
+  ticks without a motor command: 0    controller answers over the 300 us budget (covered in the same tick by the standby or safety net): 7    actuator motor-cut steps: 0    robot fallen now: False

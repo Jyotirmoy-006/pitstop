@@ -92,6 +92,7 @@ def main():
         mark("deploy_v2", btn("deploy balance_v2")); wait(17)
         mark("v3_crash", btn("deploy v3_crash")); wait(12)
         mark("v3_drift", btn("deploy v3_drift")); wait(12)
+        mark("v3_rogue", btn("deploy v3_rogue")); wait(10)
         mark("v3_timebomb", btn("deploy v3_timebomb")); wait(16)
         mark("storm_on", "#btn-load"); wait(4)
         mark("kick_r", btn("kick 0.8")); wait(4)
@@ -99,18 +100,10 @@ def main():
         mark("storm_off", "#btn-load"); wait(3)
         mark("redeploy_v2", btn("deploy balance_v2")); wait(17)
         mark("kill_active", btn("kill active")); wait(6)
+        # the supervisor itself: SLM restarts it, it redeploys the last good controller
+        mark("crash_pitstopd", btn("crash")); wait(20)
         mark("naive", btn("naive balance_v2")); wait(7)
-        mark("reset2", btn("reset")); wait(4)
-        mark("deploy_v2_ai", btn("deploy balance_v2")); wait(17)
-        mark("ai_goal", '.ai-preset[data-goal="preset:centre"]')
-        # wait for the pit crew to finish (it reports a result) or give up after 4 min
-        t_ai = now()
-        while now() - t_ai < 240:
-            wait(2)
-            st = (page.text_content("#ai-chip-t") or "").lower()
-            if any(w in st for w in ("done", "failed", "gave up")) and now() - t_ai > 20:
-                break
-        mark("ai_done"); wait(8)
+        # (the AI pit crew is recorded separately: record_demo.py --ai)
         cdp.send("Page.stopScreencast")
         wait(1)
         b.close()

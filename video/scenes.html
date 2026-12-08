@@ -142,7 +142,7 @@
         <h4>Balancing robots</h4><p>No control for a moment and they fall over.</p><span class="pill tag" style="background:#fff1f2;color:#be123c">never stops</span></div>
       <div class="card pcard" id="pc2"><div class="ic" style="background:#ecfdf5;color:var(--mint)">
         <svg class="icon" viewBox="0 0 64 64"><path d="M10 56h22"/><path d="M21 56V40l12-14 12 6"/><circle cx="21" cy="40" r="3"/><circle cx="33" cy="26" r="3"/><path d="M45 32l6 10M45 32l9 4"/></svg></div>
-        <h4>Surgical arms</h4><p>Mid-procedure is not the time to reboot.</p><span class="pill tag" style="background:#fff1f2;color:#be123c">never stops</span></div>
+        <h4>Infusion pumps</h4><p>Mid-dose is not the time to reboot.</p><span class="pill tag" style="background:#fff1f2;color:#be123c">never stops</span></div>
       <div class="card pcard" id="pc3"><div class="ic" style="background:#f5f3ff;color:var(--violet)">
         <svg class="icon" viewBox="0 0 64 64"><rect x="6" y="40" width="52" height="8" rx="4"/><circle cx="14" cy="44" r="1.5"/><circle cx="32" cy="44" r="1.5"/><circle cx="50" cy="44" r="1.5"/><rect x="12" y="28" width="12" height="12" rx="2"/><rect x="36" y="24" width="14" height="16" rx="2"/><path d="M30 10v10M24 16h12"/></svg></div>
         <h4>Production lines</h4><p>Running around the clock, every day.</p><span class="pill tag" style="background:#fff1f2;color:#be123c">24 / 7</span></div>
@@ -287,7 +287,7 @@
   <!-- ===================================================== NUMBERS -->
   <div class="scene" id="s-numbers">
     <div class="abs center h2" id="nm-h" style="top:200px">Measured on QNX 8.0</div>
-    <div class="card stat" id="st1" style="left:150px"><div class="v grad" id="v1">0</div><div class="l">ticks without a controller, across every swap</div></div>
+    <div class="card stat" id="st1" style="left:150px"><div class="v grad" id="v1">0</div><div class="l">ticks without a motor command, across every swap</div></div>
     <div class="card stat" id="st2" style="left:710px"><div class="v grad" id="v2">0</div><div class="l">steps with the motor cut, counted by the robot itself</div></div>
     <div class="card stat" id="st3" style="left:1270px"><div class="v grad" id="v3">104<small> µs</small></div><div class="l">whole control tick, 99th percentile<br>(budget: 1,000 µs)</div></div>
     <div class="abs center" id="nm-f" style="top:820px;font:500 21px 'Segoe UI';color:var(--mute)">QNX 8.0 x86_64 in QEMU/KVM on a Windows laptop · fresh VM · 60 s run · details in docs/RESULTS.md</div>
@@ -560,7 +560,7 @@ S.pipeline = (t, s) => {
       g.fillStyle = col; g.font = "700 22px Segoe UI"; g.textAlign = "left"; g.fillText("● " + lab, 120 + off * 420, 470);
     }
     g.fillStyle = conv > .95 ? "#059669" : "#64748b"; g.font = "800 34px Segoe UI Variable Display"; g.textAlign = "right";
-    g.fillText(conv > .95 ? "✓ answers match · state handed over" : "comparing answers on live data…", 1290, 70);
+    g.fillText(conv > .95 ? "✓ state handed over · every tick on time" : "running on live data, not in control…", 1290, 70);
   }
   // ---- swap
   if (t > st[2] - .5 && t < st[3] + .5) {
@@ -584,7 +584,7 @@ S.pipeline = (t, s) => {
     g.textAlign = "right"; g.fillStyle = "#64748b"; g.fillText("each block = one control tick", x0 + n * dx - 8, ys + 70);
     const ca = eo(pr(lt, 1.6, .6));
     g.globalAlpha = ca; g.fillStyle = "#0f172a"; g.font = "800 54px Segoe UI Variable Display"; g.textAlign = "center";
-    g.fillText("0 ticks without control", 700, 430); g.globalAlpha = 1;
+    g.fillText("every tick gets a motor command", 700, 430); g.globalAlpha = 1;
   }
   // ---- watch
   if (t > st[3] - .5) {
@@ -664,8 +664,10 @@ const CL = {
   crash:    ["Bad release · crash", "v3 crash stops answering on the twin. Rejected. The robot never noticed."],
   drift:    ["Bad release · drift", "v3 drift tips the twin to 12° during the lap. Rejected before it drives."],
   timebomb: ["Bad release · time bomb", "Passes the ghost lap, then leaves the ±6° envelope while in charge. v2.0 is back in the same tick."],
-  storm:    ["Chaos · CPU storm", "Every core flooded with work, plus kicks. The live loop runs at priority 60 and keeps its deadline."],
+  storm:    ["Chaos · CPU storm", "Every core flooded with work, plus kicks. The live loop runs at priority 60, above all of it, and the robot stays up."],
   kill:     ["Chaos · kill -9", "The active controller is killed outright. The warm standby answers in the same tick."],
+  rogue:    ["Bad release · rogue", "v3 rogue opens /dev/cartpole to drive the motor itself. Controllers run unprivileged and the actuator is root-only, so QNX refuses. Rejected."],
+  supervisor: ["Chaos · kill -9 PitStop", "The supervisor itself is killed. QNX SLM restarts it, its safety net catches the robot, and it redeploys the last good controller."],
   naive:    ["Baseline · no PitStop", "The usual restart: 1.5 s with no controller. The robot falls."],
   ai:       ["AI pit crew", "Goal: hold the centre in a side wind. A local model (qwen2.5-coder) writes the controller; the sandbox, qcc and the ghost lap check it."],
   ai_end:   ["AI pit crew · result", "Attempt 1 was safe but missed the goal. Attempt 2 (ai v80) met it, measured on the live robot."],

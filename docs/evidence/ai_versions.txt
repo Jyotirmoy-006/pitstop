@@ -1,0 +1,10 @@
+AI-written controller versions: 103  (qwen2.5-coder:3b: 80, qwen2.5-coder:7b: 23)
+    2  blocked by the sandbox before compiling
+   24  identical to the controller in charge (not deployed)
+    8  rejected by PitStop on QNX (ghost lap / deadline / start-up)
+   42  promoted and safe, but missed the measured goal
+   27  promoted and met the goal
+  robot fell during a goal measurement: 0 times
+
+QNX counters since pitstopd last started (each run restarts it, so this is the last run only): 2 promotions, 0 rejections, 0 rollbacks, 0 failovers
+  ticks without a motor command: 0    controller answers over the 300 us budget (covered in the same tick by the standby or safety net): 6    actuator motor-cut steps: 0    robot fallen now: False

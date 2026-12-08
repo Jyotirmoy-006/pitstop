@@ -27,7 +27,7 @@ Wrong claims were corrected. The bugs and gaps found were fixed and re-verified 
 
 1. **Spawn** the new version (`posix_spawn`, SCHED_FIFO 10). It registers itself by writing to `/dev/pitstop`. The kernel's `ctp->info.pid` must match, and only a process that `pitstopd` spawned is accepted.
 2. **Ghost lap.** The candidate drives a copy of the robot, forked from its current state, with the same physics model and its own noise. The script is 24 s of twin time, run at 4× real time (about 6 s): kicks of ±0.8 rad/s at 1 s and 3 s, a 1 N side wind from 5 to 13 s, a 1.2 rad/s kick at 15 s, and a quiet settle from 16 to 24 s. The candidate sees noisy sensors (0.1° angle, 0.6°/s rate, 1 mm position). It is rejected if the twin tips beyond 12°, the cart reaches the end stop (±2.2 m), oscillation grows in the settle phase (RMS up 1.5× and above 1.5°), it is late on more than 5 calls and more than 0.1% of them, or it stops answering. *(Before this audit the ghost lap was 3 s with two kicks; see section 2.)* Because the shadow thread calls it at priority 30, the candidate runs at 30 and can't delay the live loop. That is QNX priority inheritance, visible in `pidin`.
-3. **Sync.** The old version exports its internal state and the new one imports it. Then it runs on live sensor data for 200 ms, not in control.
+3. **Sync.** The old version exports its internal state and the new one imports it. Then it runs on live sensor data for 200 ms, not in control. It is rejected if it crashes or answers late more than twice. The mean gap to the controller in charge over the last 50 ms is reported, not gated (section 4 explains why).
 4. **Promote.** The pointers are swapped; the previous version becomes the warm standby.
 5. **Watch.** For 5 s, leaving ±6° rolls back.
 
@@ -35,9 +35,9 @@ Wrong claims were corrected. The bugs and gaps found were fixed and re-verified 
 
 | Claim | Status | Evidence |
 |---|---|---|
-| A swap leaves **0 ticks without control** | ✅ true, now also checked from the actuator's side | `pitstopd` counts ticks where nobody produced a force: always 0. New: `plantd` counts physics steps on a command at least 2 ms old, and steps with the motor cut. Fresh VM, 60 s: **0 skipped, 0 cut**. Full 10-scenario run: **5 skipped (0.01%), 0 cut**. Before rebooting a 3 h old VM: 14–29 skipped (up to 0.07%), 0 cut |
+| A swap leaves **0 ticks without a motor command** | ✅ true, but the strong evidence is the actuator's | `pitstopd` counts ticks on which no motor command was written: a failed sensor read, or no controller and no safety net (since 8 Dec 2026 a failed read counts too; before, it only counted the second case, which the always-on safety net makes nearly impossible). Always 0. This is PitStop counting itself, so the independent check is `plantd`'s. New: `plantd` counts physics steps on a command at least 2 ms old, and steps with the motor cut. Fresh VM, 60 s: **0 skipped, 0 cut**. Full 10-scenario run: **5 skipped (0.01%), 0 cut**. Before rebooting a 3 h old VM: 14–29 skipped (up to 0.07%), 0 cut |
 | The candidate can't disturb the live loop | ✅ | Priority 60 vs 30 for the same binary, in `pidin`. Late answers during ghost laps: 0 |
-| Sign-flip / crash / slow releases are rejected before touching the robot | ✅ | 10/10 regression run on QNX |
+| Sign-flip / crash / slow releases are rejected before touching the robot | ✅ | 13/13 regression run on QNX |
 | Time bomb is "rolled back in the same tick" | ⚠️ **corrected** | Rollback happens in the tick that detects 6°. The bad push starts about **70 ms earlier**, and the pole peaks at about **13°** (simulator 13.0°, QNX 12.6°). It never fell in 20 simulated runs or on QNX |
 | `kill -9` → the standby takes over in the same tick | ✅ | `MsgSend` to a dead process fails immediately; the standby answers in the same tick |
 | Naive restart **drops the robot** | ⚠️ **corrected** | Depends on the start-up time. Simulator, 20 runs per gap: 0 falls up to 800 ms; 15/20 falls at 1.5 s. Peak tilt: 3° at 500 ms, 12–27° at 800 ms. On QNX at 1.5 s: **2 falls in the last 4 runs**. True statement: "with a 1.5 s start-up the robot usually falls, and always leaves any safe envelope" |
@@ -45,7 +45,8 @@ Wrong claims were corrected. The bugs and gaps found were fixed and re-verified 
 | AI "gentler" goal measured correctly | ⚠️ **was biased; fixed** | The peak force was read from 30 Hz telemetry, under-reading the 1 kHz peak by 9% on average (20% worst) against a 20% threshold. **Fix:** `pitstopd` publishes the true 1 kHz peak (`fpk`). Audit of past successes: the two in the evaluation (ai v60, v61) really lowered the rate gain to about 0.7×. A development-era "success" (ai v18) only changed the integral gain and was not real |
 | Sandbox keeps model code inside the function | ❌ **was incomplete; fixed** | `return 0; } float g; {` had balanced braces and was accepted. It failed later in `qcc`, so nothing ran. **Fix:** brace depth may never drop below zero. Tests added for two escape attempts |
 | Controller round trip p99 16–28 µs | ⚠️ **depends on VM uptime** | Fresh VM: 40 µs p99, 278 µs max. After about 3 h of uptime: 316 µs p99, and the whole tick p99 reached 916 µs. **A VM reboot restores it.** The cause (QEMU, KVM under WSL, or the guest) is not isolated |
-| The loop meets its 1 ms deadline | ✅ on a fresh VM, now measured | New metric: the whole tick from timer wake to motor written. Fresh VM: **p99 104 µs, max 426 µs** |
+| "Without missing a 1 ms deadline" (the README's first headline) | ❌ **was overstated; reworded** | Once a tick starts, its work is fast: whole tick from timer wake to motor written, fresh VM, **p99 104 µs, max 426 µs**. But the ticks don't always start on time: [`evidence/timing.txt`](evidence/timing.txt) shows 147 periods over 1.5 ms in 60 s idle and 185 under the CPU storm, with a worst jitter of 1.3 ms idle and **5.1 ms** under the storm. During these stalls `plantd` holds the last command (counted as skipped updates) and the motor is never cut. The headline is now "between two control ticks, without the motor ever cutting out" |
+| The CPU storm leaves the loop "unchanged" | ⚠️ **corrected** | True for p50 and p99 timer jitter (25–30 / 235–240 µs). The worst case goes from 1.3 ms to 5.1 ms |
 
 ## 3. Bugs found and fixed during this audit
 
@@ -57,24 +58,41 @@ Wrong claims were corrected. The bugs and gaps found were fixed and re-verified 
 6. **Actuator counts were attributed to the wrong mode.** The stale and motor-cut steps that `plantd` reports since the previous tick were credited to the safety mode of the current tick. Steps from a naive restart (safety net off) could be counted against PitStop if the net was switched back on in between. They are now attributed to the previous tick's mode.
 7. **A fallen rod stopped at a fixed 90°**, lying inside the rail. It now comes to rest where the cell geometry puts it: on the rail tray (about 110°) or on the top corner of an end-stop post (`cp_rest_angle` in `qnx/common/cartpole_model.h`). Upright, these limits are all beyond 90°, so the balancing dynamics are unchanged.
 8. **The guard fired on a robot that had already fallen.** After a naive restart (the baseline the regression uses to show what PitStop prevents), the rod lay on the tray and the 12° guard kept reporting a trip, which mixed the baseline's result with guard events. The guard now skips a fallen robot (`!st.fallen` in `qnx/pitstopd/pitstopd.c`): once the rod is down there is nothing left to guard, and the fall itself is already reported.
+9. **"Ticks without control" could hardly ever count anything.** It only counted ticks where neither a controller nor the always-on safety net produced a force, and it skipped ticks whose sensor read failed (no command written). It now counts every tick on which no motor command was written while PitStop was in charge. The headline evidence is now `plantd`'s own count of motor-cut steps, which PitStop can't influence.
+10. **A failed sensor read was never detected.** `plant_get()` returned `devctl()`'s result and the live loop compared it with -1. But `devctl()` returns an error number, never -1, so a failed read went on with stale data. It now checks for `EOK`. Both robot calls also got a kernel timeout (`TimerTimeout`, 500 µs), so a stalled `plantd` can't block the live loop.
+11. **Real-time basics were assumed, not stated.** Priority inheritance was the QNX default, and memory was never explicitly locked. `pitstopd` and `plantd` now create their mutexes with `PTHREAD_PRIO_INHERIT` and call `mlockall()` before any thread starts.
 
 ## 4. Known limitations (not fixed; stated plainly)
 
-- **`pitstopd` is a single point of failure.** If it crashes, `plantd` cuts the motor after 20 ms and the robot falls. An inverted pendulum has no safe stop. A real system needs an independent hardware watchdog and an independent last-resort controller, ideally on another core or chip.
+- **`pitstopd` is still a single process, but no longer unsupervised.** QNX SLM restarts it, and the restarted instance holds the robot with its safety net, then redeploys the last good controller. Measured with `kill -9 pitstopd`: back within `plantd`'s 20 ms command hold in 6 of 6 runs on a quiet host, so the motor was never cut. Under heavy host load the motor was cut for 38 ms once, and for 95 ms in an earlier build; the robot never fell. Limits:
+  - SLM itself and the kernel are now the single points of failure;
+  - SLM allows 5 restarts a minute (`-R 5/min`), then gives up;
+  - a fault that kills `pitstopd` on every start ends there.
+
+  A real system would add an independent hardware watchdog and a last-resort controller on another core or chip.
 - **The plant is idealised.** The controller sees the exact state: no sensor noise, encoder quantisation, sensor latency, motor current dynamics or friction. PitStop's mechanics don't depend on this, but the controller gains and margins do.
 - **The ghost lap is still a script.** 24 s with kicks, wind and sensor noise covers the failure modes found so far. It has no sensor faults, no parameter changes (for example a heavier load) and no long-horizon behaviour beyond 24 s. The watch and the guard cover what it misses, but only by reacting. A time bomb that waits until it is in control can't be caught by any test in advance; that is what the watch is for.
-- **The sync step doesn't judge the candidate.** Its mean difference from the current controller is recorded but not used to accept or reject.
+- **Sync doesn't require the candidate's answers to match.** It rejects a candidate that crashes, or answers late more than twice, on live data after the state hand-over. We tried a "answers must match" limit and measured it first ([`host/sim/sync_gate_check.py`](../host/sim/sync_gate_check.py), 40 random starts with noise, kicks and wind; mean gap over the last 50 ms of sync):
+
+  | Pair | Worst gap |
+  |---|---|
+  | v1 → v2, the demo upgrade | 6.9 N |
+  | v2 → gains ×2 | 3.3 N |
+  | v2 → integral ×3 | 5.9 N |
+  | v2 → v2 with a 4 N bias left in from bench testing | 4.0 N (and it passes the ghost lap) |
+
+  Legitimate upgrades answer differently, by about as much as a broken one, so a limit would either reject good upgrades or pass the bad one. PitStop reports the gap in the PROMOTED event and relies on the ghost lap, the watch and the guard for safety.
 - **Benign data races.** Call counters for the standby are updated by both threads without a lock. They are statistics only and never used for decisions.
 - **Timing comes from QEMU on a Windows laptop**, not real-time hardware. It degrades with VM uptime and host load. On real hardware the absolute numbers would be far better; the "0 motor-cut steps" property is what PitStop guarantees.
-- **The AI's contribution is modest.** Small local models need physically correct hints in the prompt (checked in simulation first), fail about a third of the time, and make claims in their explanations that are not true. PitStop's value is that this is harmless: across 74 AI-written versions, the robot never fell.
-- **Controllers run as root on the target.** A QNX security policy (`secpol`) would remove that.
+- **The AI's contribution is modest.** Small local models need physically correct hints in the prompt (checked in simulation first), fail about a third of the time, and make claims in their explanations that are not true. PitStop's value is that this is harmless: across 103 AI-written versions, the robot never fell. The evaluation is 3 runs per goal (7 of 9 met on 8 Dec, 6 of 9 on 6 Dec), and the prompt contains engineering hints, so it shows that the loop is safe, not how capable the model is.
+- **Least privilege is partial.** Controllers now run unprivileged with locked abilities, and the actuator is root-only ([`SECURITY.md`](SECURITY.md)). But `pitstopd` and `plantd` still run as root, and there is no QNX security policy (`secpol`).
 
 ## 5. Reproduce
 
 ```bash
 python3 host/sim/reality_checks.py        # simulator: restart gaps, slow failures, sampling bias, time-bomb tilt
 python3 host/sim/drift_check.py           # when a drifting controller crosses 12 deg
-host/wsl/verify.sh                        # QNX: 10 scenarios incl. v3_drift and actuator truth
+host/wsl/verify.sh                        # QNX: 13 scenarios incl. v3_drift, v3_rogue, actuator truth, pitstopd restart
 python3 host/reality_qnx.py 60            # QNX: whole-tick time, actuator truth, counters
 python3 host/pitcrew/audit_gentle.py      # were the AI "gentle" successes real code changes?
 ```

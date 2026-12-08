@@ -17,25 +17,40 @@ RIGHT = [1150, 64, 760, 1150]
 BOTTOM = [16, 896, 1888, 316]
 CELLRACK = [16, 64, 1888, 1150]
 
-# clip: source recording, source start/end (s), zoom path, caption, tag
+# clip: source recording, start/end (s), zoom path, caption, tag. For the main recording the
+# range is relative to a click mark ("m"), so a new recording is cut the same way.
 CLIPS = {
-    "intro":    dict(src="rec", a=13.0, b=17.2, zoom=[FULL, CELL], cap="Live on QNX 8.0 · balance v1.0 in control", tag="real recording"),
-    "deploy":   dict(src="rec", a=20.3, b=34.0, zoom=[TOP, TOP], cap="deploy v2.0 → start-up → ghost lap → sync → swap → watch", tag=""),
-    "crash":    dict(src="rec", a=37.4, b=42.0, zoom=[TOP, RIGHT], cap="v3 crash · stops answering on the twin · rejected, robot never noticed", tag=""),
-    "drift":    dict(src="rec", a=49.5, b=55.0, zoom=[TOP, CELL], cap="v3 drift · twin tips to 12° in the ghost lap · rejected", tag=""),
-    "timebomb": dict(src="rec", a=61.6, b=75.8, zoom=[TOP, CELL], cap="v3 time-bomb · passes the ghost lap, then leaves the ±6° envelope · rolled back", tag=""),
-    "storm":    dict(src="rec", a=78.0, b=91.0, zoom=[FULL, TOP], cap="CPU storm on every core + kicks · the 1 kHz loop keeps its deadline", tag=""),
-    "kill":     dict(src="rec", a=110.9, b=116.0, zoom=[TOP, RIGHT], cap="kill -9 the active controller · standby takes over in the same tick", tag=""),
-    "naive":    dict(src="rec", a=116.6, b=120.8, zoom=[TOP, CELL], cap="usual restart, no PitStop · 1.5 s without a controller · robot down", tag="baseline"),
+    "intro":    dict(src="rec", m="deploy_v1", a=8.64, b=12.84, zoom=[FULL, CELL], cap="Live on QNX 8.0 · balance v1.0 in control", tag="real recording"),
+    "deploy":   dict(src="rec", m="deploy_v2", a=-0.26, b=13.44, zoom=[TOP, TOP], cap="deploy v2.0 → start-up → ghost lap → sync → swap → watch", tag=""),
+    "crash":    dict(src="rec", m="v3_crash", a=-0.29, b=4.31, zoom=[TOP, RIGHT], cap="v3 crash · stops answering on the twin · rejected, robot never noticed", tag=""),
+    "drift":    dict(src="rec", m="v3_drift", a=-0.32, b=5.18, zoom=[TOP, CELL], cap="v3 drift · twin tips to 12° in the ghost lap · rejected", tag=""),
+    "rogue":    dict(src="rec", m="v3_rogue", a=-0.3, b=4.7, zoom=[TOP, RIGHT], cap="v3 rogue opens /dev/cartpole itself · QNX refuses (actuator is root-only) · rejected", tag=""),
+    "timebomb": dict(src="rec", m="v3_timebomb", a=-0.38, b=13.82, zoom=[TOP, CELL], cap="v3 time-bomb · passes the ghost lap, then leaves the ±6° envelope · rolled back", tag=""),
+    "storm":    dict(src="rec", m="storm_on", a=-0.19, b=12.81, zoom=[FULL, TOP], cap="CPU storm on every core + kicks · the 1 kHz loop runs above it · robot stays up", tag=""),
+    "kill":     dict(src="rec", m="kill_active", a=-0.46, b=4.64, zoom=[TOP, RIGHT], cap="kill -9 the active controller · standby takes over in the same tick", tag=""),
+    "supervisor": dict(src="rec", m="crash_pitstopd", a=-0.4, b=7.0, zoom=[TOP, CELL], cap="kill -9 pitstopd itself · QNX SLM restarts it · safety net holds the robot · last good controller redeployed", tag=""),
+    "naive":    dict(src="rec", m="naive", a=-0.94, b=3.27, zoom=[TOP, CELL], cap="usual restart, no PitStop · 1.5 s without a controller · robot down", tag="baseline"),
     "ai":       dict(src="rec_ai", a=21.0, b=128.0, zoom=[BOTTOM, BOTTOM], cap="AI pit crew · local model → sandbox → qcc → ghost lap → measured on the robot", tag=""),
     "ai_end":   dict(src="rec_ai", a=128.0, b=160.0, zoom=[BOTTOM, CELLRACK], cap="ai v80 meets the goal: mean |x| 1.05 m → 0.06 m in a 1 N side wind", tag=""),
 }
+
+
+def resolve(c, marks):
+    """absolute source times for a clip given relative to a click mark"""
+    if "m" not in c:
+        return c
+    t = [m["t"] for m in marks[c["src"]] if m["name"] == c["m"]]
+    assert t, "mark %s not in the %s recording" % (c["m"], c["src"])
+    return dict(c, a=round(t[0] + c["a"], 3), b=round(t[0] + c["b"], 3))
+
+
 NICE = [1, 1.5, 2, 3, 4, 6, 8, 10, 12, 16]
 
 GAP_LINE, GAP_SCENE, LEAD = 0.25, 0.7, 0.5
 
 
 def main():
+    marks = {d: json.load(open(os.path.join(B, d, "marks.json")))["marks"] for d in ("rec", "rec_ai")}
     t = 0.8
     lines, scenes = [], []
     prev_scene = None
@@ -48,7 +63,7 @@ def main():
         clip = None
         slot = d
         if ln["scene"] == "demo":
-            c = CLIPS[ln["clip"]]
+            c = resolve(CLIPS[ln["clip"]], marks)
             slot = max(d + 0.15, 3.2)
             clip = dict(c, name=ln["clip"])
         if new_scene or prev_scene is None:
@@ -67,7 +82,6 @@ def main():
             c["speed"] = round(max(1.0, (c["b"] - c["a"]) / (s["end"] - s["start"])), 2)
             c["a2"], c["b2"] = c["a"], c["b"]
     # clicks (from the recorder's log) that fall inside a clip, in output time
-    marks = {d: json.load(open(os.path.join(B, d, "marks.json")))["marks"] for d in ("rec", "rec_ai")}
     for s in scenes:
         c = s["clip"]
         if not c:
