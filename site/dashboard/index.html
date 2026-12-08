@@ -1,0 +1,1112 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Replay · PitStop · live controller swap on QNX 8.0</title>
+<style>
+  /* ------------------------------------------------------------------ theme
+     Industrial control panel. All textures are procedural (CSS, inline SVG, canvas): the page is
+     served by telemd on the QNX target as one file, with no internet access. */
+  :root {
+    --bg: #0a0d11; --plate: #171c23; --plate2: #12161c; --edge: #2a323d; --edge2: #0a0d11;
+    --text: #e8ebf0; --dim: #8b94a3; --faint: #5d6675;
+    --green: #39e07f; --amber: #ffb21f; --red: #ff4b59; --cyan: #33d6ff; --violet: #a98bff;
+    --tape: #f2c200;
+    --screw: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12'%3E%3Cdefs%3E%3CradialGradient id='g' cx='.35' cy='.3' r='.8'%3E%3Cstop offset='0' stop-color='%23d4d9e0'/%3E%3Cstop offset='.55' stop-color='%237c8592'/%3E%3Cstop offset='1' stop-color='%23353b45'/%3E%3C/radialGradient%3E%3C/defs%3E%3Ccircle cx='6' cy='6' r='5' fill='url(%23g)' stroke='%23090b0e' stroke-width='.8'/%3E%3Cpath d='M2.6 4.4 L9.4 7.6' stroke='%23262b33' stroke-width='1.3' stroke-linecap='round'/%3E%3C/svg%3E");
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  body {
+    color: var(--text); font: 14px/1.4 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    background:
+      radial-gradient(ellipse at 50% -20%, rgba(51,214,255,.06), transparent 60%),
+      repeating-linear-gradient(90deg, rgba(255,255,255,.012) 0 1px, transparent 1px 4px),
+      var(--bg);
+    min-height: 100vh;
+  }
+  .mono { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; }
+
+  /* metal plate with four corner screws */
+  .plate {
+    position: relative; border-radius: 10px; padding: 13px 18px 11px;
+    border: 1px solid var(--edge);
+    background:
+      var(--screw) left 6px top 6px / 12px no-repeat,
+      var(--screw) right 6px top 6px / 12px no-repeat,
+      var(--screw) left 6px bottom 6px / 12px no-repeat,
+      var(--screw) right 6px bottom 6px / 12px no-repeat,
+      repeating-linear-gradient(90deg, rgba(255,255,255,.014) 0 1px, transparent 1px 3px),
+      linear-gradient(180deg, #1b2129, #13181e);
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.06), inset 0 -1px 0 rgba(0,0,0,.6), 0 8px 22px rgba(0,0,0,.45);
+  }
+  /* engraved label with a strip of hazard tape */
+  .plate > h2, .label {
+    margin: 0 0 10px 14px; font: 700 11px/1 ui-sans-serif, system-ui, sans-serif; letter-spacing: 1.6px;
+    text-transform: uppercase; color: #9aa3b2; text-shadow: 0 1px 0 rgba(0,0,0,.8);
+    display: flex; align-items: center; gap: 8px;
+  }
+  .plate > h2::before {
+    content: ""; width: 16px; height: 7px; border-radius: 1px; flex: none;
+    background: repeating-linear-gradient(135deg, var(--tape) 0 3px, #15181c 3px 6px);
+    box-shadow: 0 0 0 1px rgba(0,0,0,.6);
+  }
+  .plate > h2 .sub { color: var(--faint); letter-spacing: .4px; text-transform: none; font-weight: 500; }
+
+  /* LEDs */
+  .led { width: 9px; height: 9px; border-radius: 50%; flex: none; display: inline-block;
+         background: radial-gradient(circle at 35% 30%, #6b7280, #2b3038); box-shadow: inset 0 0 0 1px rgba(0,0,0,.6); }
+  .led.g { background: radial-gradient(circle at 35% 30%, #c8ffdf, var(--green) 45%, #0f6b37); box-shadow: 0 0 8px var(--green); }
+  .led.a { background: radial-gradient(circle at 35% 30%, #fff0c6, var(--amber) 45%, #7a4f00); box-shadow: 0 0 8px var(--amber); }
+  .led.r { background: radial-gradient(circle at 35% 30%, #ffd0d4, var(--red) 45%, #7a0f19); box-shadow: 0 0 8px var(--red); }
+  .led.c { background: radial-gradient(circle at 35% 30%, #d4f6ff, var(--cyan) 45%, #0b5a70); box-shadow: 0 0 8px var(--cyan); }
+  .led.v { background: radial-gradient(circle at 35% 30%, #ece4ff, var(--violet) 45%, #3d2a80); box-shadow: 0 0 8px var(--violet); }
+  .led.blink { animation: blink 1s steps(2, start) infinite; }
+  @keyframes blink { to { opacity: .25; } }
+
+  /* ------------------------------------------------------------------ top bar */
+  .topbar { display: flex; align-items: center; gap: 18px; margin: 10px 16px 0; padding: 8px 22px; }
+  .brand { display: flex; align-items: center; gap: 10px; }
+  .brand h1 { margin: 0; font-size: 20px; letter-spacing: .5px; }
+  .brand .tag { color: var(--dim); font-size: 13px; }
+  .status { margin-left: auto; display: flex; gap: 8px; flex-wrap: wrap; }
+  .lamp { display: flex; align-items: center; gap: 7px; padding: 5px 10px; border-radius: 6px;
+          background: #0d1116; border: 1px solid #262d37; box-shadow: inset 0 1px 2px rgba(0,0,0,.6);
+          font: 600 11.5px ui-monospace, Consolas, monospace; color: #c3cad5; white-space: nowrap; }
+  .lamp b { color: var(--text); font-weight: 700; }
+
+  /* ------------------------------------------------------------------ layout */
+  main { display: grid; grid-template-columns: minmax(0, 1fr) 470px; gap: 12px; padding: 12px 16px 14px; }
+  .rackcol { display: grid; gap: 12px; align-content: start; }
+  .deck { grid-column: 1 / -1; }
+  .bottom { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: 12px; }
+  @media (max-width: 1250px) { main, .bottom { grid-template-columns: 1fr; } }
+
+  /* ------------------------------------------------------------------ robot cell */
+  .stage { padding-bottom: 12px; }
+  .cell { position: relative; border-radius: 7px; overflow: hidden; border: 1px solid #07090c;
+          box-shadow: inset 0 0 0 1px rgba(255,255,255,.03), inset 0 10px 30px rgba(0,0,0,.6); }
+  #scene { width: 100%; height: auto; aspect-ratio: 2.2 / 1; max-height: 600px; min-height: 360px; display: block; }  /* same framing at every window size */
+  #banner { position: absolute; left: 50%; top: 16px; transform: translate(-50%, -12px); opacity: 0;
+            padding: 9px 18px 9px 14px; border-radius: 8px; display: flex; align-items: center; gap: 10px;
+            font: 700 15px ui-sans-serif, system-ui, sans-serif; letter-spacing: .3px; max-width: 80%;
+            background: rgba(10,13,17,.88); border: 1px solid #2a323d; backdrop-filter: blur(3px);
+            box-shadow: 0 8px 24px rgba(0,0,0,.5); transition: opacity .25s, transform .25s; pointer-events: none; }
+  #banner.show { opacity: 1; transform: translate(-50%, 0); }
+  #banner.l1 { border-color: rgba(57,224,127,.6); } #banner.l1 .bt { color: var(--green); }
+  #banner.l2 { border-color: rgba(255,178,31,.6); } #banner.l2 .bt { color: var(--amber); }
+  #banner.l3 { border-color: rgba(255,75,89,.7); }  #banner.l3 .bt { color: var(--red); }
+  #banner .bm { font-weight: 500; font-size: 13px; color: #c9d0da; }
+  .chartwrap { margin-top: 8px; border-radius: 6px; background: #0c1015; border: 1px solid #222a34;
+               box-shadow: inset 0 1px 3px rgba(0,0,0,.7); }
+  #chart { width: 100%; height: 54px; display: block; }
+
+  /* ------------------------------------------------------------------ controller rack */
+  .module { position: relative; display: grid; grid-template-columns: 14px 1fr auto; align-items: center; gap: 10px;
+            margin-bottom: 6px; padding: 6px 30px 6px 26px; border-radius: 6px; height: 64px;   /* fixed: no layout jump */
+            border: 1px solid #08090c;
+            background:
+              var(--screw) left 6px center / 10px no-repeat,
+              var(--screw) right 6px center / 10px no-repeat,
+              linear-gradient(180deg, #232a33, #1a1f26);
+            box-shadow: inset 0 1px 0 rgba(255,255,255,.07), 0 2px 0 #07090b; }
+  .module .slot { font: 700 10px ui-sans-serif, system-ui, sans-serif; letter-spacing: 1.4px; text-transform: uppercase; color: var(--dim); }
+  .module .name { font-size: 16px; font-weight: 700; margin-top: 1px; }
+  .module .meta { font: 11.5px ui-monospace, Consolas, monospace; color: var(--dim); margin-top: 2px; }
+  .module .bay { font: 700 10px ui-monospace, Consolas, monospace; color: #4c5563; writing-mode: vertical-rl; letter-spacing: 1px; }
+  .module.empty .name { color: var(--faint); font-weight: 500; font-size: 14px; }
+
+  /* pipeline as wired nodes */
+  .wired { display: flex; align-items: center; margin-top: 10px; }
+  .node { position: relative; flex: none; display: flex; align-items: center; gap: 6px; padding: 6px 9px; border-radius: 6px;
+          font: 600 11px ui-sans-serif, system-ui, sans-serif; color: var(--dim); overflow: hidden;
+          background: #0e1217; border: 1px solid #2a313b; box-shadow: inset 0 1px 2px rgba(0,0,0,.6); }
+  .node .fill { position: absolute; left: 0; top: 0; bottom: 0; width: 0; background: rgba(255,178,31,.16); }
+  .node span, .node .led { position: relative; }
+  .node.now { color: var(--amber); border-color: rgba(255,178,31,.7); }
+  .node.done { color: var(--green); border-color: rgba(57,224,127,.45); }
+  .wire { flex: 1; height: 4px; min-width: 10px; border-radius: 2px; margin: 0 -1px;
+          background: linear-gradient(180deg, #3a414c, #1c2026); box-shadow: 0 1px 0 rgba(0,0,0,.6); }
+  .wire.live { background: repeating-linear-gradient(90deg, var(--green) 0 8px, #1e6b40 8px 16px);
+               background-size: 32px 4px; animation: flow .6s linear infinite; box-shadow: 0 0 6px rgba(57,224,127,.5); }
+  .wire.hot { background: repeating-linear-gradient(90deg, var(--amber) 0 8px, #6b4a0c 8px 16px);
+              background-size: 32px 4px; animation: flow .6s linear infinite; }
+  @keyframes flow { to { background-position: 32px 0; } }
+
+  /* evidence gauges */
+  .stats { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .stat { padding: 6px 10px; border-radius: 6px; background: #0d1116; border: 1px solid #232a34;
+          box-shadow: inset 0 1px 3px rgba(0,0,0,.7); }
+  .stat .n { font: 700 20px/1.1 ui-monospace, Consolas, monospace; }
+  .stat .l { font-size: 11px; color: var(--dim); margin-top: 2px; }
+  .stat.good .n { color: var(--green); text-shadow: 0 0 10px rgba(57,224,127,.25); }
+  .stat.warn .n { color: var(--amber); } .stat.bad .n { color: var(--red); }
+  #lat { width: 100%; height: 40px; display: block; margin-top: 8px; }
+
+  /* ------------------------------------------------------------------ control deck */
+  .deckrow { display: flex; flex-wrap: wrap; gap: 8px; }
+  .bay2 { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 7px 9px; border-radius: 7px;
+          background: #0f1318; border: 1px solid #252c36; box-shadow: inset 0 1px 3px rgba(0,0,0,.6); }
+  .bay2 .label { margin: 0 6px 0 0; }
+  .bay2 .label .num { display: inline-grid; place-items: center; width: 17px; height: 17px; border-radius: 50%;
+                      background: var(--tape); color: #111; font-size: 10.5px; letter-spacing: 0; text-shadow: none; }
+  button.key { position: relative; display: inline-flex; align-items: center; gap: 6px; cursor: pointer;
+               padding: 7px 8px 7px 7px; border-radius: 6px; font: 600 12.5px ui-sans-serif, system-ui, sans-serif; color: var(--text);
+               background: linear-gradient(180deg, #2e3640, #1f252d); border: 1px solid #3a4350; border-bottom-color: #14181d;
+               box-shadow: 0 2px 0 #07090b, inset 0 1px 0 rgba(255,255,255,.09); transition: transform .05s, box-shadow .05s; }
+  button.key:hover { border-color: #56627a; }
+  button.key:active { transform: translateY(2px); box-shadow: 0 0 0 #07090b, inset 0 1px 0 rgba(255,255,255,.05); }
+  button.key::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: #39424d; box-shadow: inset 0 0 0 1px rgba(0,0,0,.5); }
+  button.key.good::before { background: var(--green); box-shadow: 0 0 6px var(--green); }
+  button.key.bad::before  { background: var(--red);   box-shadow: 0 0 6px var(--red); }
+  button.key.warn::before { background: var(--amber); box-shadow: 0 0 6px var(--amber); }
+  button.key.info::before { background: var(--cyan);  box-shadow: 0 0 6px var(--cyan); }
+  button.key.on { background: linear-gradient(180deg, #4a1c23, #2c1216); border-color: var(--red); }
+  button.key.ai::before { background: var(--violet); box-shadow: 0 0 6px var(--violet); }
+  button.key.ai-preset { padding: 6px 9px 6px 8px; font-size: 12px; }
+
+  /* ------------------------------------------------------------------ AI pit crew */
+  #crew { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); gap: 14px; }
+  #crew > h2 { grid-column: 1 / -1; margin-bottom: 0; }
+  .row { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 7px; }
+  #ai-goal { flex: 1; min-width: 180px; background: #0b0e12; color: var(--text); border: 1px solid #2d3540; border-radius: 6px;
+             padding: 8px 11px; font: inherit; box-shadow: inset 0 1px 3px rgba(0,0,0,.7); }
+  #ai-goal:focus { outline: none; border-color: var(--violet); }
+  .chip { display: inline-flex; align-items: center; gap: 7px; font: 700 11px ui-monospace, Consolas, monospace;
+          text-transform: uppercase; letter-spacing: 1px; padding: 4px 9px; border-radius: 999px;
+          background: #12161c; color: var(--dim); border: 1px solid #2a313b; }
+  .chip.thinking, .chip.sandbox { color: var(--violet); border-color: rgba(169,139,255,.5); }
+  .chip.compiling, .chip.deploying, .chip.retrying, .chip.starting { color: var(--amber); border-color: rgba(255,178,31,.5); }
+  .chip.measuring { color: var(--cyan); border-color: rgba(51,214,255,.5); }
+  .chip.done { color: var(--green); border-color: rgba(57,224,127,.5); }
+  .chip.failed, .chip.offline { color: var(--red); border-color: rgba(255,75,89,.5); }
+  #ai-att { color: var(--dim); font-size: 12.5px; margin-left: 6px; }
+  #ai-msg { margin-top: 6px; min-height: 2.6em; color: #d5dbe4; }
+  #ai-res { margin-top: 4px; color: var(--green); font-weight: 700; min-height: 1.4em; }
+  #ai-meta { font: 11.5px ui-monospace, Consolas, monospace; color: var(--faint); margin-top: 6px; }
+  .term { margin: 0; overflow: auto; border-radius: 7px; padding: 10px 12px; color: #d3dbe6;
+          font: 12.5px/1.5 ui-monospace, "Cascadia Mono", Consolas, monospace;
+          background: repeating-linear-gradient(180deg, rgba(255,255,255,.018) 0 1px, transparent 1px 3px), #07090c;
+          border: 1px solid #1f262f; box-shadow: inset 0 2px 10px rgba(0,0,0,.8); }
+  #ai-code { height: 214px; white-space: pre; }
+  .termhdr { display: flex; align-items: center; gap: 7px; font-size: 11px; color: var(--dim); margin-bottom: 6px; }
+
+  /* ------------------------------------------------------------------ flight recorder */
+  #log { height: 248px; }
+  #log div { padding: 2px 0; border-bottom: 1px dashed #161c24; white-space: normal; }
+  #log .t { color: var(--faint); display: inline-block; width: 74px; }
+  /* ?cell : only the robot cell, full window (clean video shot, reference comparison) */
+  body.cellonly .topbar, body.cellonly .rackcol, body.cellonly .deck, body.cellonly .bottom,
+  body.cellonly .chartwrap, body.cellonly .stage > h2 { display: none; }
+  body.cellonly main { display: block; padding: 0; }
+  body.cellonly .stage { padding: 0; border: 0; background: none; box-shadow: none; border-radius: 0; }
+  body.cellonly .cell { border: 0; border-radius: 0; box-shadow: none; }
+  body.cellonly #scene { height: 100vh; }
+  #log .l1 { color: var(--green); } #log .l2 { color: var(--amber); } #log .l3 { color: var(--red); }
+</style>
+</head>
+<body>
+
+<header class="plate topbar">
+  <div class="brand">
+    <svg width="30" height="30" viewBox="0 0 32 32" aria-hidden="true">
+      <defs><linearGradient id="gm" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#e2e6ec"/><stop offset="1" stop-color="#6d7684"/></linearGradient></defs>
+      <path fill="url(#gm)" d="M14 2h4l.7 3.6 2.6 1.1 3-2.1 2.8 2.8-2.1 3 1.1 2.6L30 14v4l-3.6.7-1.1 2.6 2.1 3-2.8 2.8-3-2.1-2.6 1.1L18 30h-4l-.7-3.6-2.6-1.1-3 2.1-2.8-2.8 2.1-3-1.1-2.6L2 18v-4l3.6-.7 1.1-2.6-2.1-3 2.8-2.8 3 2.1 2.6-1.1z"/>
+      <circle cx="16" cy="16" r="5" fill="#13181e" stroke="#0a0d11"/>
+      <circle cx="16" cy="16" r="2" fill="#39e07f"/>
+    </svg>
+    <h1>PitStop</h1>
+    <span class="tag">change the controller of a running robot between two 1 ms control ticks</span>
+  </div>
+  <div class="status">
+    <span class="lamp"><i class="led" id="lamp-link"></i><span id="lamp-link-t">QNX 8.0 · connecting</span></span>
+    <span class="lamp"><i class="led" id="lamp-loop"></i>1 kHz loop · <b id="lamp-tick">–</b></span>
+    <span class="lamp"><i class="led" id="lamp-ctl"></i>in control · <b id="lamp-ctl-t">–</b></span>
+    <span class="lamp"><i class="led" id="lamp-ai"></i>AI pit crew · <b id="lamp-ai-t">–</b></span>
+  </div>
+</header>
+
+<main>
+  <section class="plate stage">
+    <h2>Robot cell <span class="sub">balancing robot PS-1 · simulated plant, physics at 1 kHz on QNX</span></h2>
+    <div class="cell">
+      <canvas id="scene"></canvas>
+      <div id="banner"><i class="led" id="banner-led"></i><span class="bt" id="banner-t"></span><span class="bm" id="banner-m"></span></div>
+    </div>
+    <div class="chartwrap"><canvas id="chart"></canvas></div>
+  </section>
+
+  <aside class="rackcol">
+    <section class="plate">
+      <h2>Controller rack</h2>
+      <div class="module" id="r-act"><i class="led"></i><div><div class="slot">Active · drives the motor</div><div class="name">–</div><div class="meta"></div></div><div class="bay">BAY 1</div></div>
+      <div class="module" id="r-sb"><i class="led"></i><div><div class="slot">Warm standby · rollback target</div><div class="name">–</div><div class="meta"></div></div><div class="bay">BAY 2</div></div>
+      <div class="module" id="r-cand"><i class="led"></i><div><div class="slot">Candidate · on probation</div><div class="name">–</div><div class="meta"></div></div><div class="bay">BAY 3</div></div>
+      <div class="wired" id="pipe">
+        <div class="node" data-ph="1"><b class="fill"></b><i class="led"></i><span>start-up</span></div><div class="wire"></div>
+        <div class="node" data-ph="2"><b class="fill"></b><i class="led"></i><span>ghost lap</span></div><div class="wire"></div>
+        <div class="node" data-ph="3"><b class="fill"></b><i class="led"></i><span>sync</span></div><div class="wire"></div>
+        <div class="node" data-ph="4"><b class="fill"></b><i class="led"></i><span>watch</span></div>
+      </div>
+    </section>
+
+    <section class="plate">
+      <h2>Real-time evidence <span class="sub">measured on the QNX target</span></h2>
+      <div class="stats">
+        <div class="stat" id="s-unc"><div class="n">–</div><div class="l" id="s-unc-l">ticks without a motor command under PitStop</div></div>
+        <div class="stat" id="s-miss"><div class="n">–</div><div class="l">late answers, covered in the same tick</div></div>
+        <div class="stat" id="s-p99"><div class="n">–</div><div class="l">controller MsgSend p99, µs (budget 300)</div></div>
+        <div class="stat" id="s-jit"><div class="n">–</div><div class="l" id="s-jit-l">timer jitter p99, µs</div></div>
+        <div class="stat" id="s-hist" style="grid-column: 1 / -1"><div class="n">–</div><div class="l">promoted · rejected · rolled back · guard trips · failovers</div></div>
+      </div>
+      <canvas id="lat"></canvas>
+    </section>
+  </aside>
+
+  <section class="plate deck">
+    <h2>Control deck <span class="sub">follow the numbers for the demo</span></h2>
+    <div class="deckrow">
+      <div class="bay2"><span class="label"><span class="num">1</span>Upgrade</span>
+        <button class="key good" data-cmd="deploy balance_v1">deploy v1.0</button>
+        <button class="key good" data-cmd="deploy balance_v2">deploy v2.0</button>
+      </div>
+      <div class="bay2"><span class="label"><span class="num">2</span>Bad releases</span>
+        <button class="key bad" data-cmd="deploy v3_signflip">v3 sign-flip</button>
+        <button class="key bad" data-cmd="deploy v3_crash">v3 crash</button>
+        <button class="key bad" data-cmd="deploy v3_slow">v3 slow</button>
+        <button class="key bad" data-cmd="deploy v3_timebomb">v3 time-bomb</button>
+        <button class="key bad" data-cmd="deploy v3_drift">v3 drift</button>
+        <button class="key bad" data-cmd="deploy v3_rogue" title="balances well, but tries to open /dev/cartpole and drive the motor itself">v3 rogue</button>
+      </div>
+      <div class="bay2"><span class="label"><span class="num">3</span>Chaos</span>
+        <button class="key bad" data-cmd="kill active">kill -9 active</button>
+        <button class="key bad" data-cmd="crash" title="kill -9 the supervisor itself: QNX SLM restarts it">kill -9 pitstopd</button>
+        <button class="key warn" id="btn-load">CPU storm</button>
+        <button class="key info" data-cmd="kick -0.8">◀ kick</button>
+        <button class="key info" data-cmd="kick 0.8">kick ▶</button>
+        <button class="key info" id="btn-wind">side wind</button>
+      </div>
+      <div class="bay2"><span class="label"><span class="num">4</span>Baseline</span>
+        <button class="key warn" data-cmd="naive balance_v2" title="stop v1, start v2 the usual way: 1.5 s start-up without control">naive → v2 (1.5 s)</button>
+        <button class="key" data-cmd="reset">reset</button>
+      </div>
+    </div>
+  </section>
+
+  <div class="bottom">
+    <section class="plate" id="crew">
+      <h2>5 · AI pit crew <span class="sub">a local model writes the next controller, QNX decides if it may drive</span></h2>
+      <div>
+        <div class="row">
+          <button class="key ai ai-preset" data-goal="preset:centre">hold the centre in wind</button>
+          <button class="key ai ai-preset" data-goal="preset:gentle">gentler on the motor</button>
+          <button class="key ai ai-preset" data-goal="preset:kicks">recover faster from kicks</button>
+        </div>
+        <div class="row">
+          <input id="ai-goal" maxlength="190" placeholder="or describe a goal in plain words…">
+          <button class="key good" id="ai-send">send</button>
+        </div>
+        <div><span class="chip" id="ai-chip"><i class="led" id="ai-led"></i><span id="ai-chip-t">offline</span></span><span id="ai-att"></span></div>
+        <div class="wired" id="ai-steps">
+          <div class="node" data-s="thinking"><i class="led"></i><span>model</span></div><div class="wire"></div>
+          <div class="node" data-s="sandbox"><i class="led"></i><span>sandbox</span></div><div class="wire"></div>
+          <div class="node" data-s="compiling"><i class="led"></i><span>qcc</span></div><div class="wire"></div>
+          <div class="node" data-s="deploying"><i class="led"></i><span>ghost · swap</span></div><div class="wire"></div>
+          <div class="node" data-s="measuring"><i class="led"></i><span>measure</span></div>
+        </div>
+        <div id="ai-msg"></div>
+        <div id="ai-res"></div>
+        <div id="ai-meta"></div>
+      </div>
+      <div>
+        <div class="termhdr"><i class="led c"></i>model output · only the body of ai_compute() comes from the model</div>
+        <pre class="term" id="ai-code">// waiting for a goal</pre>
+      </div>
+    </section>
+
+    <section class="plate">
+      <h2>Flight recorder <span class="sub">pitstopd event log, also in slog2</span></h2>
+      <div class="term" id="log"></div>
+    </section>
+  </div>
+</main>
+
+<script src="replay.js"></script>
+<script>
+"use strict";
+const $ = (s) => document.querySelector(s);
+const CELL_ONLY = /[?&]cell\b/.test(location.search);
+if (CELL_ONLY) document.body.classList.add("cellonly");
+const DEG = 180 / Math.PI;
+let S = null, lastFrame = 0, windOn = false;
+const HIST = 600;                         // 20 s at 30 fps
+const hist = { th: [], gth: [], lat: [] };
+const seenEv = new Set();
+let maxEv = 0;
+let kickAt = -1e9, kickDir = 1;
+
+/* ------------------------------------------------------------------ commands */
+function send(cmd) {
+  fetch("/api/cmd", { method: "POST", headers: { "X-PitStop": "1" }, body: cmd }).then(async (r) => {
+    if (!r.ok) addLog({ t: S ? S.t : 0, l: 2, m: `command "${cmd}" refused: ${(await r.text()).trim()}` });
+  });
+}
+document.querySelectorAll("button[data-cmd]").forEach((b) => b.onclick = () => send(b.dataset.cmd));
+$("#btn-load").onclick = () => send(S && S.load ? "load off" : "load on");
+$("#btn-wind").onclick = () => { windOn = !windOn; send(windOn ? "wind 1.0" : "wind 0"); };
+
+/* ------------------------------------------------------------------ AI pit crew */
+function sendGoal(g) {
+  g = (g || "").trim();
+  if (!g) return;
+  fetch("/api/ai/goal", { method: "POST", headers: { "X-PitStop": "1" }, body: g }).then(async (r) => {
+    if (!r.ok) addLog({ t: S ? S.t : 0, l: 2, m: `pit crew: ${(await r.text()).trim()}` });
+  });
+}
+document.querySelectorAll(".ai-preset").forEach((b) => b.onclick = () => sendGoal(b.dataset.goal));
+$("#ai-send").onclick = () => { sendGoal($("#ai-goal").value); $("#ai-goal").value = ""; };
+$("#ai-goal").addEventListener("keydown", (e) => { if (e.key === "Enter") $("#ai-send").click(); });
+
+let aiCodeSeq = -1, aiState = "", aiSince = performance.now();
+const AI_ORDER = ["thinking", "sandbox", "compiling", "deploying", "measuring"];
+const AI_LED = { thinking: "v blink", sandbox: "v blink", compiling: "a blink", deploying: "a blink", measuring: "c blink",
+                 retrying: "a", starting: "a", done: "g", failed: "r", offline: "r", idle: "g" };
+function updateCrew(a) {
+  if (!a) return;
+  const offline = a.host < 0 || a.host > 6000;
+  const st = offline ? "offline" : (a.st || "idle");
+  if (st !== aiState) { aiState = st; aiSince = performance.now(); }
+  $("#ai-chip").className = "chip " + st;
+  $("#ai-chip-t").textContent = st;
+  $("#ai-led").className = "led " + (AI_LED[st] || "");
+  $("#lamp-ai").className = "led " + (offline ? "r" : AI_LED[st] || "g");
+  $("#lamp-ai-t").textContent = offline ? "offline" : st;
+  $("#ai-att").textContent = a.at > 0 ? `attempt ${a.at} of ${a.mx} · ${a.name}` : "";
+  $("#ai-msg").textContent = offline
+    ? "Pit crew not connected. On the host run: host/wsl/pitstop.sh crew"
+    : (a.msg || "");
+  $("#ai-res").textContent = a.res || "";
+  const busy = ["thinking", "sandbox", "compiling", "deploying", "measuring"].includes(st);
+  $("#ai-meta").textContent = [a.model && `model ${a.model} · local (Ollama)`,
+    busy && `${((performance.now() - aiSince) / 1000).toFixed(0)} s in this step`,
+    a.q > 0 && `${a.q} queued`].filter(Boolean).join("  ·  ");
+  const cur = AI_ORDER.indexOf(st);
+  const nodes = [...document.querySelectorAll("#ai-steps .node")];
+  nodes.forEach((d, i) => {
+    const now = i === cur, done = st === "done" || (cur >= 0 && i < cur);
+    d.classList.toggle("now", now);
+    d.classList.toggle("done", done);
+    d.querySelector(".led").className = "led" + (now ? " a blink" : done ? " g" : "");
+  });
+  document.querySelectorAll("#ai-steps .wire").forEach((w, i) => {
+    w.classList.toggle("live", st === "done" || (cur >= 0 && i < cur - 1));
+    w.classList.toggle("hot", cur >= 0 && i === cur - 1);
+  });
+  if (a.cseq !== aiCodeSeq) {
+    aiCodeSeq = a.cseq;
+    fetch("/api/ai/code").then((r) => r.text()).then((t) => {
+      const pre = $("#ai-code");
+      pre.textContent = t || "// waiting for the model…";
+      pre.scrollTop = pre.scrollHeight;
+    });
+  }
+}
+
+/* ------------------------------------------------------------------ log + banners */
+function addLog(e) {
+  const d = document.createElement("div");
+  d.innerHTML = `<span class="t">${e.t.toFixed(3)}s</span><span class="l${e.l}"></span>`;
+  d.lastChild.textContent = e.m;
+  const log = $("#log");
+  log.appendChild(d);
+  while (log.children.length > 300) log.removeChild(log.firstChild);
+  log.scrollTop = log.scrollHeight;
+}
+
+const BANNERS = [
+  [/^PROMOTED (.+?) at tick (\d+).*?Ticks without control so far: (\d+)/, 1,
+   (m) => ["PROMOTED", `${m[1]} took over at tick ${m[2]} · ${m[3]} ticks without a motor command`]],
+  [/^REJECTED (.+?): (.+?)\. Robot never noticed/, 3, (m) => ["REJECTED", `${m[1]}: ${m[2]}. The robot never noticed.`]],
+  [/^ghost lap PASSED: (.+?) ->/, 1, (m) => ["GHOST LAP PASSED", m[1]]],
+  [/^ROLLBACK: (.+?) left the envelope/, 2, (m) => ["ROLLBACK", `${m[1]} left the ±6° envelope · previous version back in the same tick`]],
+  [/^GUARD: (.+?) drove the robot to (-?[\d.]+) deg/, 3, (m) => ["GUARD", `${m[1]} reached ${m[2]}° after its watch · hard limit 12°, standby took over`]],
+  [/^(.+?) DIED at tick (\d+)/, 2, (m) => ["FAILOVER", `${m[1]} died · standby took over in the same tick`]],
+  [/missed 3 deadlines/, 2, () => ["FAILOVER", "active controller missed 3 deadlines · standby took over"]],
+  [/^SECURITY: (.+?) tried to open \/dev\/cartpole/, 3, (m) => ["ACCESS DENIED", `${m[1]} tried to drive the motor around PitStop · QNX refused it (actuator is root-only)`]],
+  [/^RECOVERED: pitstopd restarted/, 2, () => ["PITSTOPD RESTARTED", "SLM brought the supervisor back · safety net holds the robot · redeploying the last good controller"]],
+  [/robot had NO controller for (\d+) ms -> it fell/, 3, (m) => ["ROBOT DOWN", `naive restart: ${m[1]} ms without a controller`]],
+  [/^AI pit crew: (ai v\d+) in control\. (.+)/, 1, (m) => ["AI GOAL MET", `${m[1]}: ${m[2]}`]],
+  [/^AI pit crew: (ai v\d+) sandbox rejected: (.+)/, 3, (m) => ["SANDBOX BLOCKED", `${m[1]}: ${m[2]}`]],
+  [/^operator kicked the robot \((-?[\d.]+)/, 0, (m) => { kickAt = performance.now(); kickDir = Math.sign(+m[1]) || 1; return null; }],
+];
+let bannerTimer = 0;
+function maybeBanner(e) {
+  for (const [re, lvl, fn] of BANNERS) {
+    const m = e.m.match(re);
+    if (!m) continue;
+    const r = fn(m);
+    if (!r) return;
+    const b = $("#banner");
+    b.className = `l${lvl} show`;
+    $("#banner-led").className = "led " + ({ 1: "g", 2: "a", 3: "r" }[lvl] || "c");
+    $("#banner-t").textContent = r[0];
+    $("#banner-m").textContent = r[1];
+    clearTimeout(bannerTimer);
+    bannerTimer = setTimeout(() => b.classList.remove("show"), 4200);
+    return;
+  }
+}
+
+/* ------------------------------------------------------------------ telemetry */
+function connect() {
+  const es = new EventSource("/events");
+  let first = true;
+  es.onmessage = (m) => {
+    S = JSON.parse(m.data);
+    lastFrame = performance.now();
+    push(hist.th, S.th * DEG);
+    push(hist.gth, S.ghost.on ? S.ghost.th * DEG : null);
+    push(hist.lat, S.lat);
+    for (const e of S.ev) {
+      if (e.s < maxEv) seenEv.clear();          // pitstopd restarted: its event numbers start again
+      maxEv = e.s;
+      if (!seenEv.has(e.s)) { seenEv.add(e.s); addLog(e); if (!first) maybeBanner(e); }
+    }
+    first = false;
+    updatePanels();
+    updateCrew(S.ai);
+  };
+  es.onerror = () => { es.close(); setTimeout(connect, 1000); };
+}
+function push(a, v) { a.push(v); if (a.length > HIST) a.shift(); }
+
+function setModule(id, c, fallback, meta, led) {
+  const el = $(id);
+  el.classList.toggle("empty", !c && !fallback);
+  el.querySelector(".name").textContent = c ? `${c.n} v${c.v}` : (fallback || "empty");
+  el.querySelector(".meta").textContent = c ? meta(c) : "";
+  el.querySelector(".led").className = "led " + (c || fallback ? led : "");
+}
+
+function updatePanels() {
+  const s = S;
+  $("#lamp-link").className = "led g";
+  $("#lamp-link-t").textContent = "QNX 8.0 · live";
+  $("#lamp-loop").className = "led g";
+  $("#lamp-tick").textContent = `tick ${s.tick}`;
+  const srcName = ["nobody", "active", "STANDBY", "safety net"][s.src] || "?";
+  $("#lamp-ctl").className = "led " + (s.fallen ? "r" : s.src === 1 ? "g" : s.src === 0 ? "r" : "a");
+  const who = s.src === 1 && s.act ? `${s.act.n} v${s.act.v}` : s.src === 2 && s.sb ? `standby ${s.sb.n} v${s.sb.v}` : srcName;
+  $("#lamp-ctl-t").textContent = s.fallen ? "ROBOT DOWN" : who;
+
+  setModule("#r-act", s.act, s.safety ? "built-in safety net" : "nothing (safety net off)",
+            (c) => `pid ${c.pid} · ${c.lat.toFixed(0)} µs · max ${c.latmax.toFixed(0)} µs · late ${c.miss}`,
+            s.act ? "g" : s.safety ? "a" : "r");
+  setModule("#r-sb", s.sb, null, (c) => `pid ${c.pid} · kept warm on live data`, "v");
+  setModule("#r-cand", s.cand, null,
+            (c) => `pid ${c.pid} · calls ${c.calls} · late ${c.miss} · max ${c.latmax.toFixed(0)} µs`, "a blink");
+
+  // pipeline: ph 1 start-up, 2 ghost, 3 sync, 4 watch (watch reported by the live loop)
+  const ph = s.ph === 4 || s.watch ? 4 : (s.ph === 5 ? 0 : s.ph);
+  const nodes = [...document.querySelectorAll("#pipe .node")];
+  nodes.forEach((n) => {
+    const p = +n.dataset.ph, now = ph === p, done = ph > p;
+    n.classList.toggle("now", now);
+    n.classList.toggle("done", done);
+    n.querySelector(".led").className = "led" + (now ? " a blink" : done ? " g" : "");
+    n.querySelector(".fill").style.width = now ? `${Math.min(100, (p === 4 ? s.wp : s.pp) * 100)}%` : "0";
+  });
+  // wire i joins node i+1 and node i+2: live once both are passed, hot while flowing into the current one
+  document.querySelectorAll("#pipe .wire").forEach((w, i) => {
+    w.classList.toggle("live", ph > i + 2);
+    w.classList.toggle("hot", ph === i + 2);
+  });
+
+  const unc = s.unc === undefined ? 0 : s.unc;
+  // the actuator's own count: plantd saw a skipped control update or a cut motor (ground truth)
+  const pc = s.pcut || 0, ps = s.pstale || 0;
+  stat("#s-unc", unc, unc === 0 && pc === 0);
+  $("#s-unc-l").textContent = `ticks without a motor command · actuator saw ${ps} skipped updates, ${pc} motor-cut steps`;
+  stat("#s-miss", s.miss, s.miss === 0, unc === 0);
+  stat("#s-p99", s.p99.toFixed(0), s.p99 < 300);
+  // green < 250 us; amber while the tick still lands inside its 1 ms period; red beyond that
+  stat("#s-jit", (s.jp99 || 0).toFixed(0), (s.jp99 || 0) < 250, (s.jp99 || 0) < 1000);
+  $("#s-jit-l").textContent = `timer jitter p99, µs · worst ${(s.jall || 0).toFixed(0)} · ${s.stalls || 0} ticks >0.5 ms off schedule`;
+  $("#s-hist .n").textContent = `${s.prom} · ${s.rej} · ${s.rb} · ${s.gd || 0} · ${s.fo}`;
+  $("#btn-load").classList.toggle("on", !!s.load);
+  $("#btn-load").textContent = s.load ? "CPU storm: ON" : "CPU storm";
+  $("#btn-wind").classList.toggle("on", windOn);
+}
+// good -> green; not good but covered -> amber; otherwise red
+function stat(id, v, good, covered = false) {
+  const el = $(id);
+  el.querySelector(".n").textContent = v;
+  el.classList.toggle("good", good);
+  el.classList.toggle("warn", !good && covered);
+  el.classList.toggle("bad", !good && !covered);
+}
+
+/* ------------------------------------------------------------------ drawing helpers */
+function fit(c) {
+  const r = c.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
+  const w = Math.round(r.width * dpr), h = Math.round(r.height * dpr);
+  const resized = c.width !== w || c.height !== h;
+  if (resized) { c.width = w; c.height = h; }
+  const g = c.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  return [g, r.width, r.height, resized];
+}
+function rr(g, x, y, w, h, r) {
+  g.beginPath(); g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r);
+  g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath();
+}
+function hexBolt(g, x, y, r) {
+  g.save(); g.translate(x, y);
+  const gr = g.createRadialGradient(-r * .3, -r * .3, r * .1, 0, 0, r);
+  gr.addColorStop(0, "#e5e9ef"); gr.addColorStop(.6, "#8a929e"); gr.addColorStop(1, "#3b414b");
+  g.fillStyle = gr; g.beginPath();
+  for (let i = 0; i < 6; i++) { const a = Math.PI / 6 + i * Math.PI / 3; g.lineTo(Math.cos(a) * r, Math.sin(a) * r); }
+  g.closePath(); g.fill(); g.strokeStyle = "rgba(0,0,0,.55)"; g.lineWidth = .8; g.stroke();
+  g.fillStyle = "rgba(0,0,0,.35)"; g.beginPath(); g.arc(0, 0, r * .38, 0, Math.PI * 2); g.fill();
+  g.restore();
+}
+function noiseCanvas(w, h, alpha, seed) {
+  const c = document.createElement("canvas"); c.width = w; c.height = h;
+  const g = c.getContext("2d"), img = g.createImageData(w, h);
+  let x = seed;
+  for (let i = 0; i < img.data.length; i += 4) {
+    x = (x * 1103515245 + 12345) & 0x7fffffff;
+    const v = (x >> 16) & 255;
+    img.data[i] = img.data[i + 1] = img.data[i + 2] = v; img.data[i + 3] = alpha;
+  }
+  g.putImageData(img, 0, 0);
+  return c;
+}
+let brushed = null;
+function brushedPattern(g) {
+  if (brushed) return g.createPattern(brushed, "repeat");
+  brushed = document.createElement("canvas"); brushed.width = 256; brushed.height = 64;
+  const b = brushed.getContext("2d");
+  let s = 7;
+  for (let y = 0; y < 64; y++) {
+    s = (s * 16807) % 2147483647;
+    b.fillStyle = `rgba(255,255,255,${(s % 100) / 100 * .08})`; b.fillRect(0, y, 256, 1);
+    s = (s * 16807) % 2147483647;
+    b.fillStyle = `rgba(0,0,0,${(s % 100) / 100 * .09})`; b.fillRect((s % 256), y, 40 + s % 120, 1);
+  }
+  return g.createPattern(brushed, "repeat");
+}
+
+/* ------------------------------------------------------------------ the robot cell
+   Drawn to true scale from the physics (qnx/common/cartpole_model.h): a 1 m uniform rod pivoted on
+   a cart whose centre travels ±2.4 m. Everything that moves is driven by live telemetry: the cart
+   position, the pole angle, the wheel rotation (rolling without slipping) and the cable carrier
+   (its bend moves at half the cart speed, as a real carrier's does). World units are metres. */
+const TRACK = 2.4;                         // cart centre travel limit (CP_TRACK)
+const POLE = 1.0;                          // rod length, pivot to tip (2 x CP_L)
+const BODY_W = 0.59, BODY_H = 0.25;        // stainless cart body
+const WHEEL_R = 0.065, WHEEL_DX = 0.2;     // wheels on the guide rail
+const MOUNT_H = 0.06;                      // bearing housing on top of the body
+const STOP_X = TRACK + BODY_W / 2 + 0.03;  // end-stop face: the cart touches it at its travel limit
+const BEAM_X = STOP_X + 0.13;              // steel beam half-length
+const PLATE_X = BEAM_X + 0.2;              // floor plate half-length
+const CHAIN_H = 0.08;                      // cable-carrier link height
+const CHAIN_LEN = 2.75;                    // carrier length parameter: covers the full travel to +2.4 m
+let bg = null, view = null, stopsLayer = null;
+
+function geom(W, H) {
+  const k = Math.min(W / (2 * BEAM_X + 0.35), 0.44 * H);           // px per metre
+  const railY = H * 0.725;                                          // top of the guide rail
+  const wheelY = railY - WHEEL_R * k;
+  const bodyBot = wheelY - 0.15 * WHEEL_R * k;
+  const bodyTop = bodyBot - BODY_H * k;
+  const pivotY = bodyTop - MOUNT_H * k;
+  return { k, cx: W / 2, railY, wallY: H * 0.745, wheelY, bodyBot, bodyTop, pivotY, W, H };
+}
+
+function rivet(g, x, y, r) {
+  g.fillStyle = "rgba(0,0,0,.45)"; g.beginPath(); g.arc(x + r * .35, y + r * .45, r, 0, Math.PI * 2); g.fill();
+  const gr = g.createRadialGradient(x - r * .35, y - r * .35, r * .1, x, y, r);
+  gr.addColorStop(0, "#a3a8ae"); gr.addColorStop(.6, "#5c6168"); gr.addColorStop(1, "#33373c");
+  g.fillStyle = gr; g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.fill();
+}
+
+function hazard(g, x, y, w, h, step) {
+  g.save(); g.beginPath(); g.rect(x, y, w, h); g.clip();
+  g.fillStyle = "#151617"; g.fillRect(x, y, w, h);
+  g.fillStyle = "#e2b40d";
+  for (let s = -h * 2; s < w + h * 2; s += step * 2) {
+    g.beginPath(); g.moveTo(x + s, y + h); g.lineTo(x + s + h, y); g.lineTo(x + s + h + step, y); g.lineTo(x + s + step, y + h); g.fill();
+  }
+  g.restore();
+}
+
+function pipe(g, path, w) {
+  // light grey galvanised conduit: dark rim, body, specular line
+  g.save(); g.lineCap = "round"; g.lineJoin = "round";
+  g.strokeStyle = "#2c3034"; g.lineWidth = w + 2; path(); g.stroke();
+  g.strokeStyle = "#a9afb5"; g.lineWidth = w; path(); g.stroke();
+  g.strokeStyle = "rgba(255,255,255,.38)"; g.lineWidth = Math.max(1, w * .28);
+  g.translate(-w * .18, -w * .18); path(); g.stroke();
+  g.restore();
+}
+
+function cable(g, path, w) {
+  g.save(); g.lineCap = "round"; g.lineJoin = "round";
+  g.strokeStyle = "#08090a"; g.lineWidth = w + 1.5; path(); g.stroke();
+  g.strokeStyle = "#1a1c1f"; g.lineWidth = w; path(); g.stroke();
+  g.strokeStyle = "rgba(255,255,255,.12)"; g.lineWidth = Math.max(1, w * .25);
+  g.translate(0, -w * .2); path(); g.stroke();
+  g.restore();
+}
+
+function buildBackground(W, H) {
+  const dpr = window.devicePixelRatio || 1;
+  const c = document.createElement("canvas"); c.width = W * dpr; c.height = H * dpr;
+  const g = c.getContext("2d"); g.scale(dpr, dpr);
+  view = geom(W, H);
+  const { k, cx, railY, wallY } = view;
+  const X = (m) => cx + m * k;
+  let rnd = 12345;
+  const rand = () => ((rnd = (rnd * 16807) % 2147483647) / 2147483647);
+
+  // ---- wall: medium grey steel panels, two horizontal seams, rivets along every seam
+  let gr = g.createLinearGradient(0, 0, 0, wallY);
+  gr.addColorStop(0, "#4d535a"); gr.addColorStop(1, "#353a40");
+  g.fillStyle = gr; g.fillRect(0, 0, W, wallY);
+  const pw = 1.12 * k, rows = [0, H * 0.31, H * 0.61, wallY];
+  const firstX = cx + 0.4 * k - Math.ceil((cx + 0.4 * k) / pw) * pw;
+  for (let x = firstX; x < W; x += pw) {
+    for (let j = 0; j < rows.length - 1; j++) {
+      const v = rand();
+      g.fillStyle = v > .5 ? `rgba(255,255,255,${(v - .5) * .06})` : `rgba(0,0,0,${(.5 - v) * .12})`;
+      g.fillRect(x, rows[j], pw, rows[j + 1] - rows[j]);
+      const sh = g.createLinearGradient(0, rows[j], 0, rows[j + 1]);
+      sh.addColorStop(0, "rgba(255,255,255,.045)"); sh.addColorStop(1, "rgba(0,0,0,.08)");
+      g.fillStyle = sh; g.fillRect(x, rows[j], pw, rows[j + 1] - rows[j]);
+    }
+  }
+  g.drawImage(noiseCanvas(256, 128, 9, 99), 0, 0, W, wallY);
+  const rr_ = Math.max(1.6, 0.011 * k), rstep = 0.16 * k, roff = 0.04 * k;
+  for (let x = firstX; x < W + pw; x += pw) {
+    g.fillStyle = "rgba(0,0,0,.6)"; g.fillRect(x - 1, 0, 2, wallY);
+    g.fillStyle = "rgba(255,255,255,.06)"; g.fillRect(x + 1, 0, 1, wallY);
+    for (let y = rstep * .5; y < wallY - 0.05 * k; y += rstep) { rivet(g, x - roff, y, rr_); rivet(g, x + roff, y, rr_); }
+  }
+  for (const y of rows.slice(1, 3)) {
+    g.fillStyle = "rgba(0,0,0,.6)"; g.fillRect(0, y - 1, W, 2);
+    g.fillStyle = "rgba(255,255,255,.06)"; g.fillRect(0, y + 1, W, 1);
+    for (let x = firstX + rstep * .5; x < W; x += rstep) { rivet(g, x, y - roff, rr_); rivet(g, x, y + roff, rr_); }
+  }
+  // skirting where the wall meets the floor
+  g.fillStyle = "#1e2124"; g.fillRect(0, wallY - 0.035 * k, W, 0.035 * k);
+  // stencil
+  g.save(); g.font = `800 ${Math.round(H * 0.075)}px ui-sans-serif, "Segoe UI", system-ui, sans-serif`;
+  g.fillStyle = "rgba(176,182,190,.55)"; g.textAlign = "right";
+  g.fillText("CELL 01 - PS-1", W - W * 0.025, H * 0.115); g.restore();
+
+  // ---- floor: mottled concrete
+  gr = g.createLinearGradient(0, wallY, 0, H);
+  gr.addColorStop(0, "#878a8e"); gr.addColorStop(1, "#6b6e72");
+  g.fillStyle = gr; g.fillRect(0, wallY, W, H - wallY);
+  g.save(); g.globalAlpha = .55; g.imageSmoothingEnabled = true;
+  g.drawImage(noiseCanvas(48, 10, 40, 7), 0, wallY, W, H - wallY);
+  g.globalAlpha = 1; g.drawImage(noiseCanvas(512, 96, 14, 3), 0, wallY, W, H - wallY); g.restore();
+  gr = g.createLinearGradient(0, wallY, 0, wallY + 0.12 * k);           // contact shadow at the wall
+  gr.addColorStop(0, "rgba(0,0,0,.45)"); gr.addColorStop(1, "rgba(0,0,0,0)");
+  g.fillStyle = gr; g.fillRect(0, wallY, W, 0.12 * k);
+  // floor hazard tape beyond the rail ends
+  const tapeY = railY + 0.21 * k, tapeH = 0.05 * k;
+  hazard(g, 0, tapeY, X(-BEAM_X) - 2, tapeH, 0.06 * k);
+  hazard(g, X(BEAM_X) + 2, tapeY, W - X(BEAM_X), tapeH, 0.06 * k);
+
+  // ---- conduit from the ceiling into the junction box, down the wall, along above the rail
+  const vx = X(-(STOP_X - 0.08)), boxW = 0.38 * k, boxH = 0.25 * k, boxY = H * 0.19;
+  const cy = railY - 0.085 * k, R = 0.12 * k, endX = X(-0.5), pw2 = Math.max(4, 0.036 * k);
+  pipe(g, () => { g.beginPath(); g.moveTo(vx, -5); g.lineTo(vx, boxY); }, pw2);
+  pipe(g, () => { g.beginPath(); g.moveTo(vx, boxY + boxH); g.lineTo(vx, cy - R); g.arcTo(vx, cy, vx + R, cy, R); g.lineTo(endX, cy); }, pw2);
+  const strap = (x, y, vertical) => {
+    g.fillStyle = "#5a6066";
+    if (vertical) { rr(g, x - pw2, y - 0.012 * k, pw2 * 2, 0.024 * k, 1.5); } else { rr(g, x - 0.012 * k, y - pw2, 0.024 * k, pw2 * 2, 1.5); }
+    g.fill(); g.strokeStyle = "rgba(0,0,0,.6)"; g.lineWidth = 1; g.stroke();
+  };
+  for (let y = boxY + boxH + 0.3 * k; y < cy - R - 0.1 * k; y += 0.42 * k) strap(vx, y, true);
+  for (let x = vx + R + 0.25 * k; x < endX - 0.1 * k; x += 0.5 * k) strap(x, cy, false);
+  // coupler at the conduit end, motor cable out of it down to the carrier's fixed end at x = 0
+  g.fillStyle = "#6c7279"; rr(g, endX - 0.01 * k, cy - pw2 * .9, 0.04 * k, pw2 * 1.8, 2); g.fill();
+  const anchorY = railY - CHAIN_H * k * .5;
+  cable(g, () => { g.beginPath(); g.moveTo(endX + 0.03 * k, cy); g.bezierCurveTo(X(-0.25), cy, X(-0.18), anchorY, X(-0.06), anchorY); }, Math.max(2.5, 0.016 * k));
+  // second cable from the floor at the left, over the beam end, along the tray to the same fixed end
+  cable(g, () => { g.beginPath(); g.moveTo(-4, railY + 0.16 * k); g.quadraticCurveTo(X(-BEAM_X) - 0.1 * k, railY + 0.16 * k, X(-BEAM_X) + 0.05 * k, railY - 0.012 * k); g.lineTo(X(-0.08), railY - 0.012 * k); }, Math.max(2, 0.013 * k));
+  // junction box
+  gr = g.createLinearGradient(0, boxY, 0, boxY + boxH);
+  gr.addColorStop(0, "#5b6167"); gr.addColorStop(1, "#43484e");
+  g.fillStyle = "rgba(0,0,0,.35)"; rr(g, vx - boxW / 2 + 3, boxY + 4, boxW, boxH, 3); g.fill();
+  g.fillStyle = gr; rr(g, vx - boxW / 2, boxY, boxW, boxH, 3); g.fill();
+  g.strokeStyle = "rgba(0,0,0,.55)"; g.lineWidth = 1; g.stroke();
+  g.strokeStyle = "rgba(255,255,255,.12)"; g.beginPath(); g.moveTo(vx - boxW / 2 + 3, boxY + 1); g.lineTo(vx + boxW / 2 - 3, boxY + 1); g.stroke();
+  [[-1, -1], [1, -1], [-1, 1], [1, 1]].forEach(([sx, sy]) => rivet(g, vx + sx * (boxW / 2 - 0.03 * k), boxY + boxH / 2 + sy * (boxH / 2 - 0.03 * k), Math.max(1.4, 0.009 * k)));
+  g.textAlign = "center"; g.font = `700 ${Math.max(9, 0.066 * k)}px ui-sans-serif, "Segoe UI", system-ui`;
+  g.fillStyle = "#f0b90b"; g.fillText("⚡ 24V DC", vx, boxY + boxH * .45);
+  g.fillStyle = "#e1e4e8"; g.fillText("MOTOR", vx, boxY + boxH * .78); g.textAlign = "left";
+
+  // ---- floor plate with levelling feet
+  const pT = railY + 0.33 * k, pB = pT + 0.06 * k;
+  g.fillStyle = "rgba(0,0,0,.28)"; g.beginPath(); g.ellipse(cx, pB + 0.02 * k, PLATE_X * k * 1.01, 0.035 * k, 0, 0, Math.PI * 2); g.fill();
+  gr = g.createLinearGradient(0, pT, 0, pB); gr.addColorStop(0, "#3e4247"); gr.addColorStop(1, "#22252a");
+  g.fillStyle = gr; g.fillRect(X(-PLATE_X), pT, 2 * PLATE_X * k, pB - pT);
+  g.fillStyle = "rgba(255,255,255,.12)"; g.fillRect(X(-PLATE_X), pT, 2 * PLATE_X * k, 1);
+  // ---- steel beam: guide rail on top, bolted face
+  const bTop = railY + 0.03 * k, fTop = railY + 0.05 * k, bBot = pT - 0.035 * k;
+  for (let m = -2.44; m <= 2.45; m += 0.976) {               // levelling feet between beam and plate
+    g.fillStyle = "#2b2e33"; g.fillRect(X(m) - 0.08 * k, bBot, 0.16 * k, pT - bBot);
+    g.fillStyle = "rgba(255,255,255,.1)"; g.fillRect(X(m) - 0.08 * k, bBot, 0.16 * k, 1);
+    hexBolt(g, X(m), (bBot + pT) / 2, Math.max(2, 0.012 * k));
+  }
+  gr = g.createLinearGradient(0, fTop, 0, bBot);
+  gr.addColorStop(0, "#41454a"); gr.addColorStop(.5, "#30343a"); gr.addColorStop(1, "#1f2226");
+  g.fillStyle = gr; g.fillRect(X(-BEAM_X), fTop, 2 * BEAM_X * k, bBot - fTop);
+  g.save(); g.beginPath(); g.rect(X(-BEAM_X), fTop, 2 * BEAM_X * k, bBot - fTop); g.clip();
+  g.globalAlpha = .7; g.fillStyle = brushedPattern(g); g.fillRect(X(-BEAM_X), fTop, 2 * BEAM_X * k, bBot - fTop);
+  g.globalAlpha = 1; g.drawImage(noiseCanvas(256, 16, 22, 5), X(-BEAM_X), fTop, 2 * BEAM_X * k, bBot - fTop); g.restore();
+  g.fillStyle = "rgba(0,0,0,.5)"; g.fillRect(X(-BEAM_X), bBot - 2, 2 * BEAM_X * k, 2);
+  for (let m = -BEAM_X + 0.2; m < BEAM_X - 0.1; m += 0.42) hexBolt(g, X(m), fTop + (bBot - fTop) * .5, Math.max(2.2, 0.017 * k));
+  // beam top surface and the tray behind the rail that carries the chain's lower run
+  g.fillStyle = "#4a4f55"; g.fillRect(X(-BEAM_X), bTop, 2 * BEAM_X * k, fTop - bTop);
+  g.fillStyle = "#2a2d31"; g.fillRect(X(-BEAM_X) + 0.05 * k, railY - 0.012 * k, 2 * BEAM_X * k - 0.1 * k, 0.014 * k);
+  // polished guide rail the wheels run on
+  gr = g.createLinearGradient(0, railY, 0, bTop);
+  gr.addColorStop(0, "#f3f5f7"); gr.addColorStop(.5, "#a6adb4"); gr.addColorStop(1, "#5f666d");
+  g.fillStyle = gr; g.fillRect(X(-STOP_X), railY, 2 * STOP_X * k, bTop - railY);
+  for (let m = -STOP_X + 0.1; m < STOP_X; m += 0.42) { g.fillStyle = "rgba(0,0,0,.35)"; g.beginPath(); g.arc(X(m), railY + (bTop - railY) / 2, Math.max(1, 0.006 * k), 0, Math.PI * 2); g.fill(); }
+  // end stops go on their own layer: drawn after the cable carrier (which runs behind them in a
+  // tray) and before the cart (which stops against them)
+  const sc = document.createElement("canvas"); sc.width = W * dpr; sc.height = H * dpr;
+  { const g = sc.getContext("2d"); g.scale(dpr, dpr);
+  // end stops: hazard-striped posts on the beam ends, rubber bumper on the inner face
+  for (const side of [-1, 1]) {
+    const inner = X(side * STOP_X), w = 0.11 * k, top = railY - 0.25 * k, bot = fTop + 0.09 * k;
+    const x0 = side < 0 ? inner - w : inner;
+    hazard(g, x0, top, w, bot - top, 0.05 * k);
+    g.strokeStyle = "rgba(0,0,0,.7)"; g.lineWidth = 1; g.strokeRect(x0, top, w, bot - top);
+    g.fillStyle = "rgba(255,255,255,.12)"; g.fillRect(x0, top, w, 1.5);
+    g.fillStyle = "#0e0f10"; rr(g, side < 0 ? inner : inner - 0.025 * k, railY - 0.13 * k, 0.025 * k, 0.1 * k, 3); g.fill();
+    hexBolt(g, x0 + w / 2, top + 0.035 * k, Math.max(1.8, 0.012 * k));
+  }
+  }
+  stopsLayer = sc;
+  // carrier fixed end (bracket on the tray at x = 0)
+  g.fillStyle = "#3b4046"; rr(g, X(-0.07), railY - CHAIN_H * k - 0.005 * k, 0.07 * k, CHAIN_H * k + 0.01 * k, 2); g.fill();
+  g.strokeStyle = "rgba(0,0,0,.6)"; g.stroke();
+  // scale on the floor below the plate
+  g.textAlign = "center"; g.font = `${Math.max(9, 0.062 * k)}px ui-monospace, Consolas, monospace`;
+  for (let m = -2; m <= 2; m += 0.5) {
+    const x = X(m);
+    g.fillStyle = "rgba(225,228,232,.75)"; g.fillRect(x - .5, pT + 2, 1, m % 1 === 0 ? 0.03 * k : 0.018 * k);
+    if (m % 1 === 0) g.fillText(`${m > 0 ? "+" : m < 0 ? "−" : ""}${Math.abs(m)} m`, x, pB + 0.085 * k);
+  }
+  g.textAlign = "left";
+  // soft vignette
+  gr = g.createRadialGradient(W / 2, H * .55, H * .25, W / 2, H * .55, W * .72);
+  gr.addColorStop(0, "rgba(0,0,0,0)"); gr.addColorStop(1, "rgba(0,0,0,.3)");
+  g.fillStyle = gr; g.fillRect(0, 0, W, H);
+  bg = c;
+}
+
+function wheel(g, x, y, r, rot, ghost) {
+  g.save(); g.translate(x, y);
+  if (ghost) {
+    g.strokeStyle = "rgba(51,214,255,.8)"; g.lineWidth = 1.4;
+    g.beginPath(); g.arc(0, 0, r, 0, Math.PI * 2); g.stroke();
+    g.rotate(rot); for (let i = 0; i < 5; i++) { g.rotate(Math.PI * 2 / 5); g.beginPath(); g.moveTo(0, 0); g.lineTo(r * .8, 0); g.stroke(); }
+    g.restore(); return;
+  }
+  let gr = g.createRadialGradient(-r * .3, -r * .3, r * .2, 0, 0, r);
+  gr.addColorStop(0, "#3b3d41"); gr.addColorStop(.75, "#1b1c1f"); gr.addColorStop(1, "#0c0c0e");
+  g.fillStyle = gr; g.beginPath(); g.arc(0, 0, r, 0, Math.PI * 2); g.fill();
+  g.rotate(rot);
+  gr = g.createRadialGradient(-r * .15, -r * .2, 1, 0, 0, r * .66);
+  gr.addColorStop(0, "#f1f3f6"); gr.addColorStop(.55, "#a3aab3"); gr.addColorStop(1, "#555c65");
+  g.fillStyle = gr; g.beginPath(); g.arc(0, 0, r * .66, 0, Math.PI * 2); g.fill();
+  g.strokeStyle = "rgba(0,0,0,.45)"; g.lineWidth = 1; g.stroke();
+  g.fillStyle = "#2a2f36";
+  for (let i = 0; i < 5; i++) { g.rotate(Math.PI * 2 / 5); g.beginPath(); g.arc(r * .36, 0, Math.max(.8, r * .07), 0, Math.PI * 2); g.fill(); }
+  g.fillStyle = "#1b1f25"; g.beginPath(); g.arc(0, 0, r * .14, 0, Math.PI * 2); g.fill();
+  g.restore();
+}
+
+/* cable carrier: fixed end at x = 0 on the tray behind the rail, moving end on the cart's right
+   side. Its length is fixed, so the bend sits at (cart end + fixed end + CHAIN_LEN) / 2 and moves
+   at half the cart's speed. Long enough for the cart to reach +2.4 m. */
+function cableCarrier(g, cartX) {
+  const { k, cx, bodyTop, railY } = view;
+  const h = CHAIN_H * k;
+  const ax = cx, attachX = cartX + (BODY_W / 2) * k + 0.01 * k;
+  const hiY = bodyTop + BODY_H * k * .55, lowY = railY - h / 2 - 0.01 * k;
+  const r = (lowY - hiY) / 2;
+  const loopX = (attachX + ax + CHAIN_LEN * k) / 2;
+  const l1 = loopX - attachX, l2 = Math.PI * r, l3 = loopX - ax;
+  const at = (d) => {
+    if (d <= l1) return [attachX + d, hiY, 0];
+    if (d <= l1 + l2) { const a = -Math.PI / 2 + (d - l1) / r; return [loopX + Math.cos(a) * r, hiY + r + Math.sin(a) * r, a + Math.PI / 2]; }
+    return [loopX - (d - l1 - l2), lowY, Math.PI];
+  };
+  const path = () => { g.beginPath(); g.moveTo(attachX, hiY); g.lineTo(loopX, hiY); g.arc(loopX, hiY + r, r, -Math.PI / 2, Math.PI / 2); g.lineTo(ax, lowY); };
+  g.save(); g.lineJoin = "round";
+  g.strokeStyle = "#060708"; g.lineWidth = h + 2; path(); g.stroke();
+  g.strokeStyle = "#17191c"; g.lineWidth = h; path(); g.stroke();
+  g.strokeStyle = "#24272b"; g.lineWidth = h * .55; path(); g.stroke();
+  const link = 0.055 * k, total = l1 + l2 + l3;
+  for (let d = link; d < total; d += link) {
+    const [x, y, a] = at(d);
+    g.save(); g.translate(x, y); g.rotate(a);
+    g.fillStyle = "#050606"; g.fillRect(-0.8, -h / 2, 1.6, h);                  // joint between links
+    g.fillStyle = "rgba(255,255,255,.09)"; g.fillRect(1, -h / 2 + 1, 1, h - 2);
+    g.fillStyle = "#3a3e44"; g.beginPath(); g.arc(link / 2, 0, Math.max(1, h * .1), 0, Math.PI * 2); g.fill();
+    g.fillStyle = "rgba(255,255,255,.1)"; g.fillRect(-link / 2 + 2, -h / 2 + 1, link - 4, 1);
+    g.restore();
+  }
+  g.restore();
+  // mounting bracket on the cart
+  g.fillStyle = "#4b5157"; rr(g, attachX - 0.02 * k, hiY - h * .65, 0.03 * k, h * 1.3, 2); g.fill();
+  g.strokeStyle = "rgba(0,0,0,.6)"; g.lineWidth = 1; g.stroke();
+}
+
+function drawRobot(g, x, th, ghost) {
+  const { k, cx, railY, wheelY, bodyTop, pivotY } = view;
+  const px = cx + x * k;
+  const r = WHEEL_R * k, bw = BODY_W * k, bh = BODY_H * k;
+  const rot = x / WHEEL_R;                          // rolling without slipping: angle = distance / radius
+  const L = POLE * k, rodW = Math.max(3, 0.034 * k);
+  const tipX = px + Math.sin(th) * L, tipY = pivotY - Math.cos(th) * L;
+
+  if (ghost) {
+    g.save();
+    g.strokeStyle = "rgba(51,214,255,.85)"; g.fillStyle = "rgba(51,214,255,.07)"; g.lineWidth = 1.5;
+    g.shadowColor = "rgba(51,214,255,.8)"; g.shadowBlur = 10;
+    rr(g, px - bw / 2, bodyTop, bw, bh, 4); g.fill(); g.stroke();
+    wheel(g, px - WHEEL_DX * k, wheelY, r, rot, true); wheel(g, px + WHEEL_DX * k, wheelY, r, rot, true);
+    g.beginPath(); g.moveTo(px, pivotY); g.lineTo(tipX, tipY); g.lineWidth = 3; g.stroke();
+    g.beginPath(); g.arc(tipX, tipY, 0.045 * k, 0, Math.PI * 2); g.stroke();
+    g.shadowBlur = 0;
+    const lx = tipX + 14, ly = Math.max(16, tipY - 22);
+    g.strokeStyle = "rgba(51,214,255,.6)"; g.lineWidth = 1;
+    g.beginPath(); g.moveTo(tipX + 0.045 * k, tipY - 4); g.lineTo(lx, ly + 4); g.stroke();
+    g.font = "700 11px ui-monospace, Consolas, monospace";
+    const label = "DIGITAL TWIN", tw = g.measureText(label).width + 12;
+    g.fillStyle = "rgba(6,24,30,.85)"; rr(g, lx, ly - 10, tw, 18, 4); g.fill();
+    g.strokeStyle = "rgba(51,214,255,.7)"; g.stroke();
+    g.fillStyle = "#9cecff"; g.fillText(label, lx + 6, ly + 3);
+    g.restore();
+    return;
+  }
+
+  // soft shadow of the cart on the beam top and on the wall behind
+  let gr = g.createRadialGradient(px, railY + 0.03 * k, 2, px, railY + 0.03 * k, bw * .75);
+  gr.addColorStop(0, "rgba(0,0,0,.5)"); gr.addColorStop(1, "rgba(0,0,0,0)");
+  g.fillStyle = gr; g.beginPath(); g.ellipse(px, railY + 0.03 * k, bw * .75, 0.04 * k, 0, 0, Math.PI * 2); g.fill();
+  gr = g.createRadialGradient(px + 0.04 * k, bodyTop + bh * .5, 4, px + 0.04 * k, bodyTop + bh * .5, bw * .8);
+  gr.addColorStop(0, "rgba(0,0,0,.13)"); gr.addColorStop(1, "rgba(0,0,0,0)");
+  g.fillStyle = gr; g.fillRect(px - bw, bodyTop - bh * .3, bw * 2, bh * 1.6);
+
+  cableCarrier(g, px);
+  if (stopsLayer) g.drawImage(stopsLayer, 0, 0, view.W, view.H);
+
+  // carriage block between the wheels
+  g.fillStyle = "#1d2024"; rr(g, px - WHEEL_DX * k, wheelY - r * .55, 2 * WHEEL_DX * k, r * .9, 2); g.fill();
+  wheel(g, px - WHEEL_DX * k, wheelY, r, rot, false);
+  wheel(g, px + WHEEL_DX * k, wheelY, r, rot, false);
+
+  // brushed stainless body
+  rr(g, px - bw / 2, bodyTop, bw, bh, 0.018 * k);
+  gr = g.createLinearGradient(0, bodyTop, 0, bodyTop + bh);
+  gr.addColorStop(0, "#e2e5e9"); gr.addColorStop(.12, "#c3c8ce"); gr.addColorStop(.6, "#9aa1a9"); gr.addColorStop(1, "#6f767e");
+  g.fillStyle = gr; g.fill();
+  g.save(); g.clip(); g.globalAlpha = .85; g.fillStyle = brushedPattern(g); g.fillRect(px - bw / 2, bodyTop, bw, bh);
+  gr = g.createLinearGradient(px - bw / 2, 0, px + bw / 2, 0);                      // side falloff
+  gr.addColorStop(0, "rgba(0,0,0,.18)"); gr.addColorStop(.2, "rgba(0,0,0,0)"); gr.addColorStop(.8, "rgba(0,0,0,0)"); gr.addColorStop(1, "rgba(0,0,0,.22)");
+  g.globalAlpha = 1; g.fillStyle = gr; g.fillRect(px - bw / 2, bodyTop, bw, bh); g.restore();
+  g.strokeStyle = "rgba(0,0,0,.6)"; g.lineWidth = 1.2; rr(g, px - bw / 2, bodyTop, bw, bh, 0.018 * k); g.stroke();
+  g.strokeStyle = "rgba(255,255,255,.55)"; g.lineWidth = 1;
+  g.beginPath(); g.moveTo(px - bw / 2 + 5, bodyTop + 1.2); g.lineTo(px + bw / 2 - 5, bodyTop + 1.2); g.stroke();
+  [[-1, -1], [1, -1], [-1, 1], [1, 1]].forEach(([sx, sy]) =>
+    rivet(g, px + sx * (bw / 2 - 0.028 * k), bodyTop + bh / 2 + sy * (bh / 2 - 0.028 * k), Math.max(1.4, 0.009 * k)));
+  // front panel: vents, label, status LED
+  const ipx = px - bw * .4, ipy = bodyTop + bh * .26, ipw = bw * .8, iph = bh * .5;
+  gr = g.createLinearGradient(0, ipy, 0, ipy + iph); gr.addColorStop(0, "#15181b"); gr.addColorStop(1, "#262a2f");
+  g.fillStyle = gr; rr(g, ipx, ipy, ipw, iph, 3); g.fill();
+  g.strokeStyle = "rgba(255,255,255,.18)"; g.lineWidth = 1; g.stroke();
+  const vents = 9, vw = ipw * .3 / vents;
+  for (let i = 0; i < vents; i++) { g.fillStyle = "#07080a"; rr(g, ipx + ipw * .05 + i * vw, ipy + iph * .22, vw * .55, iph * .56, 1); g.fill(); }
+  g.font = `700 ${Math.max(9, iph * .56)}px ui-sans-serif, "Segoe UI", system-ui`;
+  g.fillStyle = "#eef0f3"; g.fillText("PS-1", ipx + ipw * .45, ipy + iph * .66);
+  const ledCol = S && S.fallen ? "#ff4b59" : S && S.src === 1 ? "#39e07f" : S && S.src === 0 ? "#ff4b59" : "#ffb21f";
+  g.save(); g.shadowColor = ledCol; g.shadowBlur = 12; g.fillStyle = ledCol;
+  g.beginPath(); g.arc(ipx + ipw - iph * .38, ipy + iph / 2, Math.max(2.2, iph * .15), 0, Math.PI * 2); g.fill(); g.restore();
+
+  // pole mount, fixed to the cart: base plate, stainless bearing block, angle encoder beside the pivot
+  const steel = (x0, x1) => {
+    const s = g.createLinearGradient(x0, 0, x1, 0);
+    s.addColorStop(0, "#5d646c"); s.addColorStop(.35, "#e9ecef"); s.addColorStop(.65, "#a8afb6"); s.addColorStop(1, "#4f565e");
+    return s;
+  };
+  const green = (x0, x1) => {
+    const s = g.createLinearGradient(x0, 0, x1, 0);
+    s.addColorStop(0, "#0f3f21"); s.addColorStop(.35, "#46c977"); s.addColorStop(.62, "#1f8a47"); s.addColorStop(1, "#0c3219");
+    return s;
+  };
+  const baseTop = bodyTop - 0.018 * k;
+  g.fillStyle = "#2a2e33"; rr(g, px - 0.08 * k, baseTop, 0.16 * k, bodyTop - baseTop + 1, 2); g.fill();
+  g.strokeStyle = "rgba(0,0,0,.6)"; g.lineWidth = 1; g.stroke();
+  rivet(g, px - 0.06 * k, (baseTop + bodyTop) / 2, Math.max(1.1, 0.007 * k));
+  rivet(g, px + 0.06 * k, (baseTop + bodyTop) / 2, Math.max(1.1, 0.007 * k));
+  const blkW = 0.07 * k;
+  g.fillStyle = steel(px - blkW / 2, px + blkW / 2); rr(g, px - blkW / 2, pivotY - 0.01 * k, blkW, baseTop - pivotY + 0.01 * k, 2); g.fill();
+  g.strokeStyle = "rgba(0,0,0,.5)"; g.stroke();
+  // encoder: green cylinder on the right of the block, with its signal cable down to the cart
+  const ex = px + blkW / 2, eY = pivotY - 0.016 * k, eL = 0.055 * k, eD = 0.032 * k;
+  cable(g, () => { g.beginPath(); g.moveTo(ex + eL, eY + eD / 2); g.quadraticCurveTo(ex + eL + 0.03 * k, eY + eD, ex + eL + 0.02 * k, bodyTop + 1); }, Math.max(1.5, 0.008 * k));
+  const eg = g.createLinearGradient(0, eY, 0, eY + eD);
+  eg.addColorStop(0, "#1a6b38"); eg.addColorStop(.35, "#52d283"); eg.addColorStop(.7, "#1f8a47"); eg.addColorStop(1, "#0d3a1e");
+  g.fillStyle = eg; rr(g, ex, eY, eL, eD, 2); g.fill();
+  g.fillStyle = "#16181b"; rr(g, ex + eL - 0.008 * k, eY + 1, 0.01 * k, eD - 2, 1); g.fill();
+
+  // pole: stainless shaft out of the pivot, green collar, stainless rod, end cap; turns about the pivot
+  g.save(); g.translate(px, pivotY); g.rotate(th);
+  const shW = 0.042 * k;
+  g.fillStyle = steel(-shW / 2, shW / 2); g.fillRect(-shW / 2, -0.055 * k, shW, 0.055 * k);
+  const cw = 0.052 * k, cTop = -0.095 * k;
+  g.fillStyle = green(-cw / 2, cw / 2); rr(g, -cw / 2, cTop, cw, 0.04 * k, 2); g.fill();
+  g.fillStyle = "rgba(0,0,0,.55)"; g.fillRect(-cw / 2, cTop + 0.02 * k - .5, cw, 1);
+  g.fillStyle = steel(-rodW / 2, rodW / 2); g.fillRect(-rodW / 2, -L + 0.02 * k, rodW, L - 0.02 * k + cTop);
+  const ew = 0.1 * k, eh = 0.09 * k;
+  g.fillStyle = steel(-ew / 2, ew / 2); rr(g, -ew / 2, -L - eh / 2, ew, eh, 0.012 * k); g.fill();
+  g.strokeStyle = "rgba(0,0,0,.5)"; g.lineWidth = 1; g.stroke();
+  g.fillStyle = "rgba(0,0,0,.3)"; g.fillRect(-ew / 2, -L + eh * .2, ew, 1);
+  g.fillStyle = "rgba(255,255,255,.5)"; g.beginPath(); g.ellipse(0, -L - eh / 2 + 1.5, ew * .42, Math.max(1, eh * .07), 0, 0, Math.PI * 2); g.fill();
+  g.restore();
+  // pivot boss over the shaft root
+  let pg = g.createRadialGradient(px - 0.01 * k, pivotY - 0.01 * k, 1, px, pivotY, 0.032 * k);
+  pg.addColorStop(0, "#f6f8fa"); pg.addColorStop(.55, "#9ba2ab"); pg.addColorStop(1, "#3c424a");
+  g.fillStyle = pg; g.beginPath(); g.arc(px, pivotY, 0.03 * k, 0, Math.PI * 2); g.fill();
+  g.strokeStyle = "rgba(0,0,0,.45)"; g.stroke();
+  g.fillStyle = "#1a1d21"; g.beginPath(); g.arc(px, pivotY, 0.009 * k, 0, Math.PI * 2); g.fill();
+  // impact flash when the operator kicks the robot
+  const age = performance.now() - kickAt;
+  if (age < 450) {
+    const a = 1 - age / 450, hx = px + Math.sin(th) * L * .8, hy = pivotY - Math.cos(th) * L * .8;
+    g.save(); g.globalAlpha = a; g.strokeStyle = "#ffe08a"; g.lineWidth = 2.5;
+    for (let i = 0; i < 7; i++) {
+      const ang = (kickDir > 0 ? Math.PI : 0) + (i - 3) * .28, r0 = 12 + (1 - a) * 10, r1 = r0 + 14;
+      g.beginPath(); g.moveTo(hx + Math.cos(ang) * r0, hy + Math.sin(ang) * r0); g.lineTo(hx + Math.cos(ang) * r1, hy + Math.sin(ang) * r1); g.stroke();
+    }
+    g.restore();
+  }
+}
+
+function hud(g, W) {
+  const s = S;
+  const items = [["TILT", `${(s.th * DEG).toFixed(2)}°`], ["CART", `${s.x >= 0 ? "+" : ""}${s.x.toFixed(3)} m`],
+                 ["MOTOR", `${s.f >= 0 ? "+" : ""}${s.f.toFixed(1)} N`], ["IN CONTROL", (s.act ? `${s.act.n} v${s.act.v}` : s.safety ? "safety net" : "nobody")]];
+  let x = 14;
+  g.save();
+  for (const [k, v] of items) {
+    g.font = "700 15px ui-monospace, Consolas, monospace";
+    const w = Math.max(70, g.measureText(v).width + 20);
+    g.fillStyle = "rgba(8,10,13,.72)"; rr(g, x, 12, w, 42, 6); g.fill();
+    g.strokeStyle = "rgba(255,255,255,.08)"; g.stroke();
+    g.font = "700 9.5px ui-sans-serif, system-ui"; g.fillStyle = "#7f8898"; g.fillText(k, x + 10, 27);
+    g.font = "700 15px ui-monospace, Consolas, monospace"; g.fillStyle = "#e8ebf0"; g.fillText(v, x + 10, 46);
+    x += w + 8;
+  }
+  if (s.ghost.on) {
+    const stage = ["", "kicks ±0.8", "side wind 1 N", "hard kick 1.2", "settle: is it stable?"][s.ghost.stg || 0] || "";
+    const t = `GHOST LAP ${s.ghost.spd || 1}× speed  ${s.ghost.t.toFixed(1)} / ${(s.ghost.len || 3).toFixed(0)} s twin   ` +
+              `${stage}   max tilt ${s.ghost.max.toFixed(1)}°`;
+    g.font = "700 12px ui-monospace, Consolas, monospace";
+    const w = g.measureText(t).width + 22;
+    g.fillStyle = "rgba(8,30,38,.8)"; rr(g, 14, 60, w, 26, 6); g.fill();
+    g.strokeStyle = "rgba(51,214,255,.55)"; g.stroke();
+    g.fillStyle = "#7fe6ff"; g.fillText(t, 25, 77);
+  }
+  if (s.load) {
+    g.font = "700 12px ui-monospace, Consolas, monospace"; const t = "CPU STORM ON · every core busy";
+    const w = g.measureText(t).width + 22;
+    g.fillStyle = "rgba(40,10,14,.85)"; rr(g, W - w - 14, 12, w, 26, 6); g.fill(); g.strokeStyle = "rgba(255,75,89,.6)"; g.stroke();
+    g.fillStyle = "#ff8a94"; g.fillText(t, W - w - 3, 29);
+  }
+  g.restore();
+}
+
+function drawScene() {
+  const [g, W, H, resized] = fit($("#scene"));
+  if (resized || !bg) buildBackground(W, H);
+  g.drawImage(bg, 0, 0, W, H);
+  if (!S) {
+    g.fillStyle = "#c3cad5"; g.font = "600 14px ui-sans-serif, system-ui"; g.fillText("connecting to the QNX target…", 18, 30);
+    return;
+  }
+  drawRobot(g, S.x, S.th, false);
+  // the twin is a translucent hologram drawn in front, so it stays visible when it overlaps the robot
+  if (S.ghost.on) { g.save(); g.globalAlpha = .9; drawRobot(g, S.ghost.x, S.ghost.th, true, 0); g.restore(); }
+  if (!CELL_ONLY) hud(g, W);
+  if (S.fallen) {
+    g.save(); g.fillStyle = "rgba(60,0,8,.35)"; g.fillRect(0, 0, W, H);
+    g.font = "800 34px ui-sans-serif, system-ui"; g.textAlign = "center"; g.fillStyle = "#ff4b59";
+    g.shadowColor = "#ff4b59"; g.shadowBlur = 16; g.fillText("ROBOT DOWN", W / 2, H * .42);
+    g.shadowBlur = 0; g.font = "600 13px ui-sans-serif, system-ui"; g.fillStyle = "#ffc2c7";
+    g.fillText("press reset", W / 2, H * .42 + 24); g.restore();
+  }
+  if (performance.now() - lastFrame > 1500) {
+    g.fillStyle = "#ff4b59"; g.font = "700 13px ui-sans-serif, system-ui"; g.fillText("telemetry stalled", W - 140, H - 14);
+  }
+}
+
+function drawChart() {
+  const [g, W, H] = fit($("#chart"));
+  g.clearRect(0, 0, W, H);
+  const lim = 15, y = (v) => H / 2 - (v / lim) * (H / 2 - 8);
+  g.fillStyle = "rgba(57,224,127,.06)"; g.fillRect(0, y(6), W, y(-6) - y(6));
+  g.strokeStyle = "#1c232d"; g.lineWidth = 1;
+  for (const v of [-10, 0, 10]) { g.beginPath(); g.moveTo(0, y(v)); g.lineTo(W, y(v)); g.stroke(); }
+  g.strokeStyle = "rgba(255,75,89,.4)"; g.setLineDash([4, 4]);
+  for (const v of [-6, 6]) { g.beginPath(); g.moveTo(0, y(v)); g.lineTo(W, y(v)); g.stroke(); }
+  g.setLineDash([]);
+  g.fillStyle = "#6f7887"; g.font = "10px ui-monospace, Consolas, monospace";
+  g.fillText("pole tilt, last 20 s  ·  band = ±6° rollback envelope  ·  cyan = digital twin", 8, 12);
+  line(g, hist.gth, W, y, "#33d6ff", lim);
+  line(g, hist.th, W, y, "#e8ebf0", lim);
+}
+function line(g, a, W, y, col, lim) {
+  g.strokeStyle = col; g.lineWidth = 1.6; g.beginPath();
+  let pen = false;
+  a.forEach((v, i) => {
+    const px = W - (a.length - 1 - i) * (W / HIST);
+    if (v === null) { pen = false; return; }
+    const vv = Math.max(-lim, Math.min(lim, v));
+    if (!pen) { g.moveTo(px, y(vv)); pen = true; } else g.lineTo(px, y(vv));
+  });
+  g.stroke();
+}
+
+function drawLat() {
+  const [g, W, H] = fit($("#lat"));
+  g.clearRect(0, 0, W, H);
+  const max = 300, bw = W / HIST, base = H - 2;
+  g.fillStyle = "#0c1015"; g.fillRect(0, 0, W, H);
+  hist.lat.forEach((v, i) => {
+    // square-root scale: typical 10-40 us answers stay visible next to the 300 us budget
+    const h = Math.max(1, Math.sqrt(Math.min(1, v / max)) * (H - 16));
+    g.fillStyle = v > 300 ? "#ff4b59" : v > 150 ? "#ffb21f" : "#39e07f";
+    g.fillRect(W - (hist.lat.length - i) * bw, base - h, Math.max(1, bw), h);
+  });
+  g.fillStyle = "#6f7887"; g.font = "10px ui-monospace, Consolas, monospace";
+  g.fillText("controller round trip per tick (√ scale, top = 300 µs budget)", 6, 11);
+}
+
+function frame() { drawScene(); drawChart(); drawLat(); requestAnimationFrame(frame); }
+window.addEventListener("resize", () => { bg = null; });
+connect();
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

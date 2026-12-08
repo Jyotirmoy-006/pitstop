@@ -1,0 +1,186 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PitStop · change the controller of a running robot, on QNX 8.0</title>
+<meta name="description" content="PitStop swaps the controller of a running 1 kHz robot between two control ticks, with a ghost lap on a digital twin, rollback and a permanent guard. Built on QNX OS 8.0.">
+<meta property="og:title" content="PitStop · change the controller. Never stop the robot.">
+<meta property="og:description" content="Live controller upgrades for real-time robots, on QNX 8.0. Ghost lap, sync, swap between two ticks, watch, guard. Even when an AI wrote the new controller.">
+<meta property="og:image" content="media/poster.jpg">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ccircle cx='50' cy='50' r='40' fill='%232563eb'/%3E%3Cpath d='M50 72V30M34 46l16-16 16 16' stroke='white' stroke-width='9' fill='none' stroke-linecap='round'/%3E%3C/svg%3E">
+<style>
+:root { --ink: #0f172a; --ink2: #334155; --mute: #64748b; --line: #e2e8f0; --blue: #2563eb; --teal: #0d9488; --mint: #10b981;
+  --amber: #d97706; --coral: #e11d48; --bg: #f5f7fb; }
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html { scroll-behavior: smooth; }
+body { font: 400 17px/1.6 "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif; color: var(--ink2);
+  background: var(--bg); overflow-x: hidden; }
+a { color: var(--blue); text-decoration: none; }
+.blob { position: fixed; width: 900px; height: 900px; border-radius: 50%; filter: blur(80px); opacity: .45; z-index: -1; }
+.b1 { background: #bfdbfe; left: -300px; top: -300px; } .b2 { background: #a7f3d0; right: -350px; top: 30vh; } .b3 { background: #ddd6fe; left: 30vw; bottom: -500px; }
+.wrap { max-width: 1160px; margin: 0 auto; padding: 0 28px; }
+nav { position: sticky; top: 0; z-index: 10; backdrop-filter: blur(14px); background: rgba(245,247,251,.75); border-bottom: 1px solid rgba(226,232,240,.7); }
+nav .wrap { display: flex; align-items: center; gap: 28px; height: 64px; }
+.logo { display: flex; align-items: center; gap: 10px; font: 800 21px "Segoe UI Variable Display", "Segoe UI", system-ui; color: var(--ink); }
+.logo svg { width: 30px; height: 30px; }
+nav .links { margin-left: auto; display: flex; gap: 24px; font-weight: 600; font-size: 15px; }
+nav .links a { color: var(--ink2); } nav .links a:hover { color: var(--blue); }
+.grad { background: linear-gradient(90deg, var(--blue), var(--teal) 55%, var(--mint)); -webkit-background-clip: text; background-clip: text; color: transparent; }
+header { padding: 96px 0 56px; text-align: center; }
+.eyebrow { display: inline-flex; gap: 10px; align-items: center; padding: 8px 16px; border-radius: 999px; background: #fff; border: 1px solid var(--line);
+  font: 600 14px "Segoe UI", system-ui; color: var(--ink2); box-shadow: 0 8px 24px rgba(15,23,42,.06); }
+.eyebrow i { width: 9px; height: 9px; border-radius: 50%; background: var(--mint); box-shadow: 0 0 0 4px #d1fae5; }
+h1 { font: 800 clamp(48px, 8vw, 96px)/1.02 "Segoe UI Variable Display", "Segoe UI", system-ui; letter-spacing: -3px; color: var(--ink); margin: 26px 0 18px; }
+.lead { font-size: clamp(19px, 2.2vw, 24px); max-width: 820px; margin: 0 auto; color: var(--ink2); }
+.lead b { color: var(--ink); }
+.cta { display: flex; gap: 14px; justify-content: center; flex-wrap: wrap; margin-top: 36px; }
+.btn { display: inline-flex; align-items: center; gap: 10px; padding: 14px 24px; border-radius: 14px; font-weight: 700; font-size: 16px;
+  border: 1px solid var(--line); background: #fff; color: var(--ink); box-shadow: 0 10px 28px rgba(15,23,42,.07); transition: transform .15s, box-shadow .15s; }
+.btn:hover { transform: translateY(-2px); box-shadow: 0 14px 34px rgba(15,23,42,.12); }
+.btn.primary { background: linear-gradient(90deg, var(--blue), var(--teal)); color: #fff; border: 0; }
+section { padding: 64px 0; }
+h2 { font: 800 clamp(32px, 4.4vw, 46px)/1.1 "Segoe UI Variable Display", "Segoe UI", system-ui; letter-spacing: -1.2px; color: var(--ink); margin-bottom: 14px; }
+.kicker { font: 700 13px "Segoe UI", system-ui; letter-spacing: 3px; text-transform: uppercase; color: var(--blue); margin-bottom: 12px; }
+.sub { max-width: 760px; color: var(--mute); font-size: 18px; margin-bottom: 34px; }
+.video { border-radius: 24px; overflow: hidden; border: 1px solid var(--line); box-shadow: 0 30px 80px rgba(15,23,42,.16); background: #0f172a; }
+.video video { display: block; width: 100%; height: auto; }
+.note { font-size: 14px; color: var(--mute); margin-top: 14px; text-align: center; }
+.grid { display: grid; gap: 20px; }
+.g4 { grid-template-columns: repeat(4, 1fr); } .g3 { grid-template-columns: repeat(3, 1fr); } .g2 { grid-template-columns: repeat(2, 1fr); }
+.card { background: rgba(255,255,255,.9); border: 1px solid var(--line); border-radius: 22px; padding: 26px; box-shadow: 0 16px 40px rgba(15,23,42,.06); }
+.card h3 { font: 700 21px "Segoe UI Variable Display", "Segoe UI", system-ui; color: var(--ink); margin: 14px 0 6px; }
+.card p { font-size: 15.5px; color: var(--ink2); }
+.num { display: inline-grid; place-items: center; width: 40px; height: 40px; border-radius: 12px; color: #fff; font-weight: 800;
+  background: linear-gradient(135deg, var(--blue), var(--teal)); }
+.guard { margin-top: 20px; display: flex; gap: 14px; align-items: center; padding: 18px 24px; border-radius: 18px;
+  background: linear-gradient(90deg, #fff7ed, #fff); border: 1px solid #fed7aa; color: #9a3412; font-weight: 600; }
+.stat .v { font: 800 54px/1 "Segoe UI Variable Display", "Segoe UI", system-ui; letter-spacing: -2px; }
+.stat .v small { font-size: 24px; letter-spacing: 0; }
+.stat p { margin-top: 10px; }
+.replay { display: grid; grid-template-columns: 1.15fr 1fr; gap: 34px; align-items: center; }
+.replay img { width: 100%; border-radius: 18px; border: 1px solid var(--line); box-shadow: 0 24px 60px rgba(15,23,42,.18); }
+ul.ticks { list-style: none; display: grid; gap: 10px; margin: 18px 0 26px; }
+ul.ticks li { padding-left: 30px; position: relative; }
+ul.ticks li::before { content: "✓"; position: absolute; left: 0; top: 0; width: 20px; height: 20px; border-radius: 6px; display: grid;
+  place-items: center; background: #d1fae5; color: #047857; font-weight: 800; font-size: 13px; }
+code { font: 600 14px ui-monospace, Consolas, monospace; background: #eef2f7; padding: 2px 7px; border-radius: 6px; color: #0f172a; }
+.qnx td { padding: 14px 16px; border-top: 1px solid var(--line); vertical-align: top; font-size: 15.5px; }
+.qnx td:first-child { font-weight: 700; color: var(--ink); width: 34%; }
+.qnx table { width: 100%; border-collapse: collapse; }
+.honest { border-left: 4px solid var(--amber); }
+footer { padding: 46px 0 60px; color: var(--mute); font-size: 14px; border-top: 1px solid var(--line); margin-top: 30px; }
+footer .wrap { display: flex; gap: 20px; flex-wrap: wrap; justify-content: space-between; }
+.reveal { opacity: 0; transform: translateY(24px); transition: opacity .7s ease, transform .7s ease; }
+.reveal.in { opacity: 1; transform: none; }
+@media (max-width: 900px) { .g4, .g3, .g2, .replay { grid-template-columns: 1fr; } nav .links { display: none; } h1 { letter-spacing: -1.5px; } }
+</style>
+</head>
+<body>
+<div class="blob b1"></div><div class="blob b2"></div><div class="blob b3"></div>
+
+<nav><div class="wrap">
+  <a class="logo" href="#"><svg viewBox="0 0 100 100"><defs><linearGradient id="lg" x1="0" x2="1"><stop offset="0" stop-color="#2563eb"/><stop offset="1" stop-color="#10b981"/></linearGradient></defs>
+    <path fill="url(#lg)" d="M43 6h14l3 12a33 33 0 0 1 9 4l11-6 10 10-6 11a33 33 0 0 1 4 9l12 3v14l-12 3a33 33 0 0 1-4 9l6 11-10 10-11-6a33 33 0 0 1-9 4l-3 12H43l-3-12a33 33 0 0 1-9-4l-11 6-10-10 6-11a33 33 0 0 1-4-9L0 57V43l12-3a33 33 0 0 1 4-9l-6-11 10-10 11 6a33 33 0 0 1 9-4z"/>
+    <circle cx="50" cy="50" r="20" fill="#fff"/><path d="M50 62V39M41 47l9-9 9 9" stroke="#2563eb" stroke-width="6" fill="none" stroke-linecap="round"/></svg>PitStop</a>
+  <div class="links"><a href="#video">Video</a><a href="#how">How it works</a><a href="#evidence">Evidence</a><a href="#replay">Replay</a><a href="#qnx">Why QNX</a>
+    <a href="https://github.com/Jyotirmoy-006/pitstop">GitHub</a></div>
+</div></nav>
+
+<header><div class="wrap">
+  <span class="eyebrow"><i></i>Built on QNX OS 8.0 · QNX Global Hackathon 2026 · Robotics &amp; Medical</span>
+  <h1>Change the controller.<br><span class="grad">Never stop the robot.</span></h1>
+  <p class="lead">PitStop upgrades the controller of a running <b>1 kHz balancing robot</b> between two control ticks. It tests the new version on a digital twin first, rolls back in the same tick, and guards forever. <b>Even when an AI wrote the new controller.</b></p>
+  <div class="cta">
+    <a class="btn primary" href="#video">▶ Watch the 3-minute video</a>
+    <a class="btn" href="dashboard/">Open the dashboard replay</a>
+    <a class="btn" href="https://github.com/Jyotirmoy-006/pitstop">GitHub · source &amp; evidence</a>
+  </div>
+</div></header>
+
+<section id="video"><div class="wrap reveal">
+  <div class="video"><video controls preload="metadata" poster="media/poster.jpg" playsinline>
+    <source src="media/pitstop_demo.mp4" type="video/mp4"></video></div>
+  <p class="note">The prototype scenes are real screen recordings of the dashboard served by QNX 8.0. Speed-ups are labelled on screen.</p>
+</div></section>
+
+<section><div class="wrap reveal">
+  <div class="kicker">The problem</div>
+  <h2>Some machines can't stop to update.</h2>
+  <p class="sub">A balancing robot, an infusion pump, a production line. "Stop the old program, start the new one" leaves the motor with nobody in charge: on our test robot, a 1.5 s restart made it fall in most runs. And a buggy update is usually found once it is already in control. An idle hour costs about $39,000 in consumer goods and $2.3 million in an automotive plant (Siemens, <i>True Cost of Downtime 2024</i>).</p>
+</div></section>
+
+<section id="how"><div class="wrap reveal">
+  <div class="kicker">The solution</div>
+  <h2>Every update goes through four steps, on the target.</h2>
+  <p class="sub">The old controller stays in charge until the new one has earned it. The same gates apply to code from people and from a language model.</p>
+  <div class="grid g4">
+    <div class="card"><span class="num">1</span><h3>Ghost lap</h3><p>The new version drives a digital twin through 24 s of kicks, side wind and sensor noise, at 4× speed, on spare CPUs.</p></div>
+    <div class="card"><span class="num">2</span><h3>Sync</h3><p>It takes over the old version's internal state and runs on live sensor data for 200 ms, answering every tick on time.</p></div>
+    <div class="card"><span class="num">3</span><h3>Swap</h3><p>Between two ticks of the 1 kHz loop. Every tick still gets a motor command.</p></div>
+    <div class="card"><span class="num">4</span><h3>Watch</h3><p>For 5 s, leaving the ±6° envelope rolls back, in the same tick, to the previous version, kept warm as a standby.</p></div>
+  </div>
+  <div class="guard">⛨ &nbsp;A permanent 12° guard never leaves, and if PitStop itself is killed, QNX restarts it and its safety net catches the robot.</div>
+</div></section>
+
+<section id="evidence"><div class="wrap reveal">
+  <div class="kicker">Measured on QNX 8.0</div>
+  <h2>Numbers from the target, not from slides.</h2>
+  <p class="sub">QNX 8.0 x86_64 in QEMU/KVM on a Windows laptop, fresh VM, quiet host, 8 Dec 2026. Raw output in <a href="https://github.com/Jyotirmoy-006/pitstop/tree/main/docs/evidence"><code>docs/evidence</code></a>.</p>
+  <div class="grid g4">
+    <div class="card stat"><div class="v grad">13/13</div><p>upgrade, fault and security scenarios pass, end to end on QNX</p></div>
+    <div class="card stat"><div class="v grad">0</div><p>steps with the motor cut while PitStop was in charge, counted by the robot itself</p></div>
+    <div class="card stat"><div class="v grad">88<small> µs</small></div><p>whole control tick, timer wake to motor written, 99th percentile (budget 1,000 µs)</p></div>
+    <div class="card stat"><div class="v grad">0</div><p>falls across 103 AI-written controller versions; 7 of 9 goals met in the last evaluation</p></div>
+  </div>
+</div></section>
+
+<section id="replay"><div class="wrap reveal replay">
+  <div>
+    <div class="kicker">Try it in your browser</div>
+    <h2>The real dashboard, replaying a QNX recording.</h2>
+    <p>No QNX needed to see it work: this is the unchanged dashboard, fed with 2 minutes of telemetry recorded from the QNX target, frame by frame, at the original timing.</p>
+    <ul class="ticks">
+      <li>v2 upgrade with a ghost lap on the twin</li>
+      <li>a crashing release rejected before it drives</li>
+      <li><b>a rogue release refused by QNX</b> when it opens the actuator itself</li>
+      <li>a time bomb rolled back, a CPU storm, <code>kill -9</code> on a controller</li>
+      <li><b><code>kill -9</code> on PitStop itself</b>: QNX SLM restarts it, the robot stays up</li>
+      <li>and the usual restart, for comparison: down it goes</li>
+    </ul>
+    <a class="btn primary" href="dashboard/">Open the replay →</a>
+  </div>
+  <a href="dashboard/"><img src="media/dashboard_ai.png" alt="PitStop dashboard: robot cell, controller rack, evidence panel, AI pit crew"></a>
+</div></section>
+
+<section id="qnx"><div class="wrap reveal">
+  <div class="kicker">Why QNX</div>
+  <h2>Built on what a microkernel RTOS gives you.</h2>
+  <div class="card qnx"><table>
+    <tr><td>Message passing with priority inheritance</td><td>Each controller is its own process, called with <code>MsgSend</code>. The same binary runs at priority 30 on probation and 60 in charge, because QNX servers inherit the caller's priority. <code>pidin</code> shows it.</td></tr>
+    <tr><td>Bounded calls</td><td><code>TimerTimeout</code> gives every controller call a 300 µs budget; a late answer is covered in the same tick by the standby or the safety net.</td></tr>
+    <tr><td>Resource managers</td><td>The robot is <code>/dev/cartpole</code>, the upgrade manager is <code>/dev/pitstop</code>: <code>echo deploy balance_v2 &gt; /dev/pitstop</code>.</td></tr>
+    <tr><td>Least privilege</td><td>Controllers are spawned with their own unprivileged uid (<code>posix_spawnattr_setcred</code>) and lock their abilities (<code>procmgr_ability</code>). The actuator is root-only: a controller that tries to drive it is refused by QNX and rejected.</td></tr>
+    <tr><td>SLM</td><td>QNX System Launch and Monitor starts the services and restarts any that dies. A restarted PitStop redeploys the last good controller.</td></tr>
+    <tr><td>Real-time loop</td><td>Timer pulses, <code>ThreadCtl</code> run masks, explicit priority-inheritance mutexes and locked memory.</td></tr>
+  </table></div>
+</div></section>
+
+<section><div class="wrap reveal">
+  <div class="card honest">
+    <div class="kicker" style="color:var(--amber)">What is real, and what isn't</div>
+    <p>QNX 8.0 really runs the system, in QEMU on a laptop, so the timing shows host stalls of a few milliseconds that real hardware wouldn't have. The robot is a physics simulation behind a QNX resource manager, not a motor. The digital twin uses the same model as the plant, so the ghost lap can't catch a sim-to-real gap; the watch and the guard are the backstop. PitStop is a pattern, not a certified product. Every claim is checked against the code and the target in <a href="https://github.com/Jyotirmoy-006/pitstop/blob/main/docs/ANALYSIS.md">ANALYSIS.md</a>.</p>
+  </div>
+</div></section>
+
+<footer><div class="wrap">
+  <span>PitStop · MIT licence · QNX Global Hackathon 2026</span>
+  <span><a href="https://github.com/Jyotirmoy-006/pitstop">GitHub</a> · <a href="https://github.com/Jyotirmoy-006/pitstop/blob/main/docs/RESULTS.md">Results</a> · <a href="https://github.com/Jyotirmoy-006/pitstop/blob/main/docs/IMPACT.md">Impact</a> · <a href="https://github.com/Jyotirmoy-006/pitstop/blob/main/docs/SECURITY.md">Security</a></span>
+</div></footer>
+
+<script>
+const io = new IntersectionObserver((es) => es.forEach((e) => e.isIntersecting && e.target.classList.add("in")), { threshold: .12 });
+document.querySelectorAll(".reveal").forEach((el) => io.observe(el));
+</script>
+</body>
+</html>

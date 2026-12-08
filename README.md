@@ -4,6 +4,8 @@
 
 ![PitStop dashboard during an AI pit crew run](docs/img/dashboard_ai.png)
 
+**Project page, 3-minute video and a dashboard replay you can open in a browser:** <https://pitstop-iota-sepia.vercel.app> (the replay is the real dashboard fed with telemetry recorded from the QNX target; its buttons are disabled). The site is built by [`site/build.py`](site/build.py).
+
 > **Verify in 5 minutes.** Everything that runs on QNX is in [`qnx/`](qnx/). The QNX-specific parts, and the evidence for each:
 >
 > | What | Code | Evidence |
