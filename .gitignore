@@ -9,3 +9,5 @@ qnx/ai_build/
 site/media/
 # the demo video and its production pipeline stay local (the site serves the video)
 video/
+codelab/client
+codelab/server
