@@ -1,18 +1,18 @@
-[IDLE, v2 in control] 60 s, 59899 ticks, 1763 frames
-  guest clock: 59.91 s elapsed -> loop ran at 999.8 Hz (target 1000)
-  timer jitter |period-1ms| since start    : p50 30  p99 240  p99.9 520  max 1315 us
-  stalled ticks (period > 1.5 ms), total   : 147
-  timer jitter, worst 1000-tick window max :   1090.5 us
-  controller MsgSend p99 / max             :     16.0 / 402.0 us (budget 300)
+[IDLE, v2 in control] 60 s, 58855 ticks, 1728 frames
+  guest clock: 58.87 s elapsed -> loop ran at 999.8 Hz (target 1000)
+  timer jitter |period-1ms| since start    : p50 25  p99 205  p99.9 435  max 1250 us
+  stalled ticks (period > 1.5 ms), total   : 38
+  timer jitter, worst 1000-tick window max :   1056.3 us
+  controller MsgSend p99 / max             :     22.0 / 358.0 us (budget 300)
   live deadline misses (delta)             : 0
   ticks without any controller (delta)     : 0
   max |tilt|                               :     1.44 deg, fallen=False
-[CPU STORM: one spinning thread per core at prio 9] 60 s, 59876 ticks, 1763 frames
-  guest clock: 59.91 s elapsed -> loop ran at 999.5 Hz (target 1000)
-  timer jitter |period-1ms| since start    : p50 25  p99 235  p99.9 495  max 5101 us
-  stalled ticks (period > 1.5 ms), total   : 185
-  timer jitter, worst 1000-tick window max :   5100.5 us
-  controller MsgSend p99 / max             :     28.0 / 260.0 us (budget 300)
+[CPU STORM: one spinning thread per core at prio 9] 60 s, 58827 ticks, 1734 frames
+  guest clock: 58.92 s elapsed -> loop ran at 998.3 Hz (target 1000)
+  timer jitter |period-1ms| since start    : p50 20  p99 220  p99.9 525  max 8407 us
+  stalled ticks (period > 1.5 ms), total   : 162
+  timer jitter, worst 1000-tick window max :   8406.6 us
+  controller MsgSend p99 / max             :     34.0 / 486.0 us (budget 300)
   live deadline misses (delta)             : 0
   ticks without any controller (delta)     : 0
-  max |tilt|                               :     1.28 deg, fallen=False
+  max |tilt|                               :     1.29 deg, fallen=False

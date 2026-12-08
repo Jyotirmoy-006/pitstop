@@ -46,7 +46,7 @@ def resolve(c, marks):
 
 NICE = [1, 1.5, 2, 3, 4, 6, 8, 10, 12, 16]
 
-GAP_LINE, GAP_SCENE, LEAD = 0.25, 0.7, 0.5
+GAP_LINE, GAP_SCENE, LEAD = 0.2, 0.5, 0.45
 
 
 def main():
@@ -72,7 +72,7 @@ def main():
                       "start": round(t, 3), "dur": d})
         t += slot if clip else d
         prev_scene = key if ln["scene"] == "demo" else ln["scene"]
-    end = round(t + 2.6, 3)
+    end = round(t + 1.9, 3)
     for i, s in enumerate(scenes):
         s["end"] = scenes[i + 1]["start"] if i + 1 < len(scenes) else end
         if s["clip"]:

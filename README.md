@@ -68,12 +68,12 @@ The design relies on QNX behaviour that a typical Linux stack doesn't give you:
 | A controller that opens `/dev/cartpole` itself (`v3_rogue`) | **refused by QNX** (actuator root-only, controller unprivileged), rejected before it drove |
 | `kill -9` on `pitstopd` itself | **SLM restarted it** within plantd's 20 ms command hold in 6 of 6 runs (motor never cut, tilt below 1°); 38 ms of motor cut in one run on a loaded host. The robot never fell; the last good controller was redeployed through the ghost lap |
 | Actuator's own count (`plantd`), fresh VM, 60 s | **0** steps on a skipped update, **0** steps with the motor cut |
-| Whole tick, timer wake → motor written, fresh VM | p99 **104 µs**, max 426 µs (deadline 1 ms) |
+| Whole tick, timer wake → motor written, fresh VM, 60 s ([`whole_tick.txt`](docs/evidence/whole_tick.txt)) | p99 **88 µs**, max 523 µs (deadline 1 ms); 0 skipped updates, 0 motor cuts |
 | Time bomb | rolled back about 70 ms after the bad push; peak tilt about 13° |
 | Naive "stop, start" baseline, 1.5 s start-up | 1.5 s without control; robot falls in most runs |
-| Controller round trip (`MsgSend` → `MsgReply`), p99 | **16 µs** idle, **28 µs** under a CPU storm on every core |
-| Timer jitter p50 / p99 | 25–30 µs / 235–240 µs, with or without the CPU storm |
-| Timer jitter, worst case | 1.3 ms idle, **5.1 ms** under the CPU storm; about 0.25% of periods exceed 1.5 ms. This is QEMU on a laptop, not real-time hardware: see the limitations in [`docs/RESULTS.md`](docs/RESULTS.md) |
+| Controller round trip (`MsgSend` → `MsgReply`), p99 | **22 µs** idle, **34 µs** under a CPU storm on every core |
+| Timer jitter p50 / p99 | 25 / 205 µs idle, 20 / 220 µs under the CPU storm |
+| Timer jitter, worst case | 1.25 ms idle, **8.4 ms** under the CPU storm; 38 and 162 periods over 1.5 ms in the 60 s runs (with the smoke test before them). This is QEMU on a laptop, not real-time hardware: see the limitations in [`docs/RESULTS.md`](docs/RESULTS.md) |
 | AI pit crew, fresh robot | goal met in **7/9** runs, **0 falls** across 103 AI-written versions |
 
 Details, raw logs and caveats are in [`docs/RESULTS.md`](docs/RESULTS.md). The audit of every claim, including what was wrong and fixed, is in [`docs/ANALYSIS.md`](docs/ANALYSIS.md).

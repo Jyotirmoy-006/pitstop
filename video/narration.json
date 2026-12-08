@@ -150,7 +150,7 @@
     {
       "id": "imp2",
       "scene": "numbers",
-      "text": "Zero motor cuts, counted by the robot itself. A whole control tick in a hundred and four microseconds, ninety-nine times in a hundred."
+      "text": "Zero motor cuts, counted by the robot itself. A whole control tick in under ninety microseconds, ninety-nine times in a hundred."
     },
     {
       "id": "outro",

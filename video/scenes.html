@@ -289,7 +289,7 @@
     <div class="abs center h2" id="nm-h" style="top:200px">Measured on QNX 8.0</div>
     <div class="card stat" id="st1" style="left:150px"><div class="v grad" id="v1">0</div><div class="l">ticks without a motor command, across every swap</div></div>
     <div class="card stat" id="st2" style="left:710px"><div class="v grad" id="v2">0</div><div class="l">steps with the motor cut, counted by the robot itself</div></div>
-    <div class="card stat" id="st3" style="left:1270px"><div class="v grad" id="v3">104<small> µs</small></div><div class="l">whole control tick, 99th percentile<br>(budget: 1,000 µs)</div></div>
+    <div class="card stat" id="st3" style="left:1270px"><div class="v grad" id="v3">88<small> µs</small></div><div class="l">whole control tick, 99th percentile<br>(budget: 1,000 µs)</div></div>
     <div class="abs center" id="nm-f" style="top:820px;font:500 21px 'Segoe UI';color:var(--mute)">QNX 8.0 x86_64 in QEMU/KVM on a Windows laptop · fresh VM · 60 s run · details in docs/RESULTS.md</div>
   </div>
 
@@ -548,12 +548,12 @@ S.pipeline = (t, s) => {
     const conv = eio(clamp(lt / (LD("sync") * .8)));
     g.lineWidth = 5; g.lineCap = "round";
     const y0 = 260;
-    for (const [col, off, lab] of [["#2563eb", 0, "old version (in control)"], ["#0ea5a4", 1, "new version (shadowing)"]]) {
+    for (const [col, off, lab] of [["#2563eb", 0, "old version (in control)"], ["#0ea5a4", 1, "new version (live data, own gains)"]]) {
       g.strokeStyle = col; g.beginPath();
       for (let x = 0; x <= 1160; x += 6) {
         const tt = x / 90 + lt * 4;
         let y = Math.sin(tt) * 70 + Math.sin(tt * 2.3) * 25;
-        if (off) y = y * (1 - .6 * (1 - conv)) + (1 - conv) * (60 * Math.sin(tt * 3.1) + 50);
+        if (off) y = y * (1.3 - .9 * (1 - conv)) + (1 - conv) * (60 * Math.sin(tt * 3.1) + 50);   // after the hand-over it follows the robot, with its own (different) gains
         x === 0 ? g.moveTo(120 + x, y0 + y) : g.lineTo(120 + x, y0 + y);
       }
       g.stroke();
@@ -672,7 +672,8 @@ const CL = {
   ai:       ["AI pit crew", "Goal: hold the centre in a side wind. A local model (qwen2.5-coder) writes the controller; the sandbox, qcc and the ghost lap check it."],
   ai_end:   ["AI pit crew · result", "Attempt 1 was safe but missed the goal. Attempt 2 (ai v80) met it, measured on the live robot."],
 };
-const DEMO_ORDER = ["intro", "deploy", "crash", "drift", "timebomb", "storm", "kill", "naive", "ai", "ai_end"];
+// steps in the order the clips appear in the plan (so a new clip is numbered automatically)
+const DEMO_ORDER = P.scenes.filter((s) => s.clip).map((s) => s.clip.name);
 const VW = 1380, VH = 874;
 function viewFor(r) {
   const s = Math.min(VW / r[2], VH / r[3]);
@@ -738,7 +739,7 @@ S.numbers = (t, s) => {
   kin("nm-h", t, s.start + .1);
   pop("st1", t, a, { dy: 60, spring: true }); pop("st2", t, a + d * .2, { dy: 60, spring: true }); pop("st3", t, a + d * .4, { dy: 60, spring: true });
   const k = eo(pr(t, a + d * .4 + .2, 1.4));
-  $("v3").firstChild.textContent = Math.round(lerp(999, 104, k));
+  $("v3").firstChild.textContent = Math.round(lerp(999, 88, k));
   pop("nm-f", t, a + d * .7);
 };
 S.outro = (t, s) => {
