@@ -30,7 +30,7 @@
 #define PHYS_PRIO    63
 #define CMD_HOLD_MS  20
 
-static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;  /* QNX mutexes use priority inheritance */
+static pthread_mutex_t g_lock;     /* priority inheritance, set explicitly in main() */
 static cp_state_t g_s;
 static float g_force;
 static float g_wind;
@@ -39,6 +39,8 @@ static uint64_t g_last_cmd_step;
 static int g_armed;                 /* a first command has arrived: start counting */
 static uint64_t g_stale_steps;      /* steps on a command >= 2 steps old (a control update was skipped) */
 static uint64_t g_cut_steps;        /* steps with the motor cut by the actuator watchdog */
+static uint32_t g_denied_opens;     /* opens of /dev/cartpole refused by the permission check */
+static int32_t g_denied_pid;
 static float g_kick_pending;
 static unsigned g_gen;
 static cp_rng_t g_rng = { 0x9E3779B97F4A7C15ULL };
@@ -116,6 +118,8 @@ static void get_status(cp_status_t *st)
     st->last_cmd_age_ms = (uint32_t)(g_steps - g_last_cmd_step);
     st->stale_steps = g_stale_steps;
     st->cut_steps = g_cut_steps;
+    st->denied_opens = g_denied_opens;
+    st->denied_pid = g_denied_pid;
     pthread_mutex_unlock(&g_lock);
 }
 
@@ -127,6 +131,21 @@ static void apply_kick(float dv)
 }
 
 /* ------------------------------------------------------------------ resmgr */
+
+/* The actuator is root-only (mode 0600). The standard permission check does the refusing;
+ * we only count who was refused, so pitstopd can name and remove a controller that tried to
+ * reach the motor around it. ctp->info.pid comes from the kernel, not from the caller. */
+static int io_open(resmgr_context_t *ctp, io_open_t *msg, RESMGR_HANDLE_T *handle, void *extra)
+{
+    int rc = iofunc_open_default(ctp, msg, handle, extra);
+    if (rc == EACCES || rc == EPERM) {
+        pthread_mutex_lock(&g_lock);
+        g_denied_opens++;
+        g_denied_pid = (int32_t)ctp->info.pid;
+        pthread_mutex_unlock(&g_lock);
+    }
+    return rc;
+}
 
 static int io_devctl(resmgr_context_t *ctp, io_devctl_t *msg, RESMGR_OCB_T *ocb)
 {
@@ -265,6 +284,10 @@ int main(int argc, char **argv)
         }
     }
 
+    rt_pi_mutex_init(&g_lock);
+    if (rt_lock_memory() != 0) {
+        perror("plantd: mlockall");
+    }
     plant_reset(0.02f);
 
     dispatch_t *dpp = dispatch_create();
@@ -283,7 +306,10 @@ int main(int argc, char **argv)
     iofuncs.devctl = io_devctl;
     iofuncs.read = io_read;
     iofuncs.write = io_write;
-    iofunc_attr_init(&attr, S_IFCHR | 0666, NULL, NULL);
+    cfuncs.open = io_open;
+    iofunc_attr_init(&attr, S_IFCHR | 0600, NULL, NULL);   /* owner root: only pitstopd drives */
+    attr.uid = 0;
+    attr.gid = 0;
 
     if (resmgr_attach(dpp, &rattr, CARTPOLE_DEV, _FTYPE_ANY, 0, &cfuncs, &iofuncs, &attr) == -1) {
         perror("plantd: resmgr_attach " CARTPOLE_DEV);

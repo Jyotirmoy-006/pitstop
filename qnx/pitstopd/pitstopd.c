@@ -65,6 +65,9 @@ extern char **environ;
 #define GHOST_MAX_RAD    0.20944f   /* 12 deg: ghost lap fails above this                 */
 #define GHOST_MAX_MISSES 5
 #define SYNC_MAX_MISSES  2
+#define SYNC_TAIL_MS     50     /* reported, not gated: mean |u_cand - u_live| over the last 50 ms.
+                                * Legitimate upgrades differ by up to ~7 N there (other gains),
+                                * so equality is no safety test: host/sim/sync_gate_check.py  */
 #define NSLOTS           8
 #define DETACH_DELAY     20     /* ticks between kill and ConnectDetach (live may hold coid) */
 #define LAT_WIN          1000
@@ -100,10 +103,10 @@ static struct {
     pid_t hog_pid;
     unsigned init_ms_default;
     uint64_t naive_t0;
-} g = { .lock = PTHREAD_MUTEX_INITIALIZER, .safety_on = 1 };
+} g = { .safety_on = 1 };
 
 static pit_telem_t *T;
-static pthread_mutex_t ev_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_mutex_t ev_lock;
 static slog2_buffer_t slog_buf;
 static int slog_ok;
 static int plant_fd = -1;
@@ -112,15 +115,17 @@ static unsigned ctl_cpu_mask = 0x6, live_cpu_mask = 0x1;
 static uint64_t cps;
 static volatile uint64_t cur_tick;
 static float now_t;
+static volatile uint32_t sec_seq;       /* bumped by the live thread when plantd refused an open */
+static volatile int32_t sec_pid;        /* ... and who it refused */
 
 /* live -> shadow mailbox */
-static pthread_mutex_t mb_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_mutex_t mb_lock;
 static pthread_cond_t mb_cond = PTHREAD_COND_INITIALIZER;
 static struct { uint64_t tick; float t; cp_state_t s; float u; } mb;
 
 /* resmgr -> shadow command queue */
 #define CMDQ 16
-static pthread_mutex_t cq_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_mutex_t cq_lock;
 static char cq[CMDQ][96];
 static unsigned cq_head, cq_tail;
 
@@ -282,13 +287,22 @@ static void doom_locked(ctl_t *c)
     }
 }
 
+/* The live loop must never block on the robot: each devctl() gets a kernel timeout
+ * (TimerTimeout on the send and the reply), like the controller calls do. devctl() returns
+ * an error number, not -1. */
+#define PLANT_TIMEOUT_NS 500000ULL
+
 static int plant_get(cp_status_t *st)
 {
-    return devctl(plant_fd, DCMD_CARTPOLE_GET, st, sizeof(*st), NULL);
+    uint64_t to = PLANT_TIMEOUT_NS;
+    TimerTimeout(CLOCK_MONOTONIC, _NTO_TIMEOUT_SEND | _NTO_TIMEOUT_REPLY, NULL, &to, NULL);
+    return devctl(plant_fd, DCMD_CARTPOLE_GET, st, sizeof(*st), NULL) == EOK ? 0 : -1;
 }
 
 static void plant_set(float f)
 {
+    uint64_t to = PLANT_TIMEOUT_NS;
+    TimerTimeout(CLOCK_MONOTONIC, _NTO_TIMEOUT_SEND | _NTO_TIMEOUT_REPLY, NULL, &to, NULL);
     devctl(plant_fd, DCMD_CARTPOLE_SET, &f, sizeof(f), NULL);
 }
 
@@ -318,6 +332,7 @@ static void *live_thread(void *arg)
     float jp50 = 0, jp99 = 0, jp999 = 0, jmax_all = 0;
     uint64_t prev_stale = 0, prev_cut = 0, plant_stale = 0, plant_cut = 0;
     int have_prev_plant = 0, prev_safety = 1;
+    uint32_t prev_denied = 0;
     static float fwin[LAT_WIN];
     float fpeak = 0;
     static uint16_t busy_win[LAT_WIN];
@@ -341,8 +356,17 @@ static void *live_thread(void *arg)
 
         cp_status_t st;
         if (plant_get(&st) == -1) {
+            if (prev_safety) {
+                uncontrolled++;     /* no sensor reading -> no command written this tick */
+            }
             continue;
         }
+        if (have_prev_plant && st.denied_opens != prev_denied) {
+            sec_pid = st.denied_pid;            /* the shadow thread names and removes it */
+            __sync_synchronize();
+            sec_seq++;
+        }
+        prev_denied = st.denied_opens;
 
         /* ---- snapshot roles at the tick boundary: promotions/rollbacks are atomic here ---- */
         pthread_mutex_lock(&g.lock);
@@ -576,6 +600,7 @@ static void *live_thread(void *arg)
         L->guards = g.guards;
         L->plant_stale = plant_stale;
         L->plant_cut = plant_cut;
+        L->plant_cut_total = prev_cut;     /* plantd's raw count, read this tick */
         L->force_peak = fpeak;
         L->loop_p99_us = lp99;
         L->loop_max_us = lmax;
@@ -615,7 +640,9 @@ static int valid_bin(const char *b)
     return 1;
 }
 
-static pid_t spawn_prog(const char *bin, char *const extra[], int prio)
+/* unprivileged: controllers run as PIT_CTL_UID (never root), so the kernel's permission
+ * check keeps them off /dev/cartpole; tools (the CPU storm) keep pitstopd's credentials */
+static pid_t spawn_prog(const char *bin, char *const extra[], int prio, int unprivileged)
 {
     char path[PATH_MAX];
     snprintf(path, sizeof(path), "%s/%s", bindir, bin);
@@ -634,7 +661,14 @@ static pid_t spawn_prog(const char *bin, char *const extra[], int prio)
     sp.sched_priority = prio;
     posix_spawnattr_setschedpolicy(&a, SCHED_FIFO);
     posix_spawnattr_setschedparam(&a, &sp);
-    posix_spawnattr_setflags(&a, POSIX_SPAWN_SETSCHEDULER | POSIX_SPAWN_SETSCHEDPARAM);
+    uint32_t flags = POSIX_SPAWN_SETSCHEDULER | POSIX_SPAWN_SETSCHEDPARAM;
+    if (unprivileged) {
+        /* each controller gets its own uid, so one can't signal or debug another */
+        static unsigned uid_next;
+        posix_spawnattr_setcred(&a, (uid_t)(PIT_CTL_UID + uid_next++ % PIT_CTL_UIDS), PIT_CTL_GID);
+        flags |= POSIX_SPAWN_SETCRED;
+    }
+    posix_spawnattr_setxflags(&a, flags);
     pid_t pid = -1;
     int rc = posix_spawn(&pid, path, NULL, &a, argv, environ);
     posix_spawnattr_destroy(&a);
@@ -690,7 +724,7 @@ static void start_candidate(const char *bin, unsigned init_ms, int naive)
         ev(EV_WARN, "NAIVE restart: old controller stopped, starting %s (no PitStop)", bin);
     }
 
-    pid_t pid = spawn_prog(bin, extra, CTL_BASE_PRIO);
+    pid_t pid = spawn_prog(bin, extra, CTL_BASE_PRIO, 1);
     if (pid == -1) {
         ev(EV_WARN, "deploy %s failed: %s", bin, strerror(errno));
         if (naive) {
@@ -720,6 +754,42 @@ static void start_candidate(const char *bin, unsigned init_ms, int naive)
     }
 }
 
+/* ---- recovery state: the last controller that passed its watch. If pitstopd itself dies,
+ * SLM restarts it; the new instance holds the robot with its safety net and sends this one
+ * through the full pipeline again. start.sh removes the file for a fresh demo. ---- */
+static char statefile[512] = "/data/pitstop/last_good";
+
+static void save_last_good(const char *bin)
+{
+    char tmp[600];
+    snprintf(tmp, sizeof(tmp), "%s.tmp", statefile);
+    FILE *f = fopen(tmp, "w");
+    if (f == NULL) {
+        return;
+    }
+    fprintf(f, "%s\n", bin);
+    if (fclose(f) == 0) {
+        rename(tmp, statefile);     /* atomic: a crash never leaves half a name */
+    }
+}
+
+static int load_last_good(char *bin, size_t n)
+{
+    FILE *f = fopen(statefile, "r");
+    if (f == NULL) {
+        return 0;
+    }
+    char line[64] = "";
+    int ok = fgets(line, sizeof(line), f) != NULL;
+    fclose(f);
+    line[strcspn(line, "\r\n")] = '\0';
+    if (!ok || !valid_bin(line)) {
+        return 0;
+    }
+    snprintf(bin, n, "%s", line);
+    return 1;
+}
+
 static void reject_candidate(const char *why)
 {
     char lb[64];
@@ -731,6 +801,35 @@ static void reject_candidate(const char *why)
     pthread_mutex_unlock(&g.lock);
     T->sh.rejects++;
     ev(EV_BAD, "REJECTED %s: %s. Robot never noticed.", ctl_label(c, lb, sizeof(lb)), why);
+}
+
+/* plantd refused an open of /dev/cartpole (root-only). If one of our controllers did it,
+ * it tried to drive the motor around PitStop: a candidate is rejected, a controller in
+ * charge is killed (the live loop fails over to the standby in the same tick). */
+static void handle_security(pid_t pid)
+{
+    char lb[64];
+    pthread_mutex_lock(&g.lock);
+    ctl_t *c = (g.cand && g.cand->pid == pid) ? g.cand
+             : (g.active && g.active->pid == pid) ? g.active
+             : (g.standby && g.standby->pid == pid) ? g.standby : NULL;
+    int is_cand = c && c == g.cand;
+    if (c) {
+        ctl_label(c, lb, sizeof(lb));
+    }
+    pthread_mutex_unlock(&g.lock);
+    if (c == NULL) {
+        ev(EV_WARN, "SECURITY: pid %d tried to open " CARTPOLE_DEV " and QNX refused it (root-only)",
+           (int)pid);
+        return;
+    }
+    ev(EV_BAD, "SECURITY: %s tried to open " CARTPOLE_DEV " and drive the motor directly. "
+       "QNX refused it: controllers run unprivileged, the actuator is root-only", lb);
+    if (is_cand) {
+        reject_candidate("tried to reach the motor around PitStop");
+    } else {
+        kill(pid, SIGKILL);     /* the live thread sees it die and fails over in the same tick */
+    }
 }
 
 static void handle_command(char *line)
@@ -758,7 +857,7 @@ static void handle_command(char *line)
             char nbuf[8];
             snprintf(nbuf, sizeof(nbuf), "%d", ncpu);
             char *extra[] = { "-n", nbuf, NULL };
-            g.hog_pid = spawn_prog("hog", extra, HOG_PRIO);
+            g.hog_pid = spawn_prog("hog", extra, HOG_PRIO, 0);
             if (g.hog_pid > 0) {
                 T->sh.load_on = 1;
                 ev(EV_WARN, "CPU storm ON: %d busy threads at prio %d, one per core", ncpu, HOG_PRIO);
@@ -779,11 +878,12 @@ static void *shadow_thread(void *arg)
     uint64_t seen = 0;
     cp_state_t ghost = { 0 };
     cp_rng_t grng = { 0x2545F4914F6CDD1DULL };
-    float ghost_t = 0, ghost_u = 0, ghost_max = 0, du_sum = 0;
-    uint32_t ghost_miss = 0, ghost_consec = 0, sync_miss = 0, sync_n = 0, ghost_k = 0;
+    float ghost_t = 0, ghost_u = 0, ghost_max = 0, du_sum = 0, du_tail = 0;
+    uint32_t ghost_miss = 0, ghost_consec = 0, sync_miss = 0, sync_n = 0, ghost_k = 0, tail_n = 0;
     float ghost_ss1 = 0, ghost_ss2 = 0, ghost_settle_rms = 0;
     uint32_t ghost_n1 = 0, ghost_n2 = 0;
     int ghost_stage = 0;
+    uint32_t sec_seen = 0;
     char lb[64];
 
     for (;;) {
@@ -811,6 +911,13 @@ static void *shadow_thread(void *arg)
                 break;
             }
             handle_command(line);
+        }
+
+        /* ---- access control: did a controller try to open the actuator? ---- */
+        if (sec_seq != sec_seen) {
+            sec_seen = sec_seq;
+            __sync_synchronize();
+            handle_security((pid_t)sec_pid);
         }
 
         /* ---- reap doomed slots once the live thread can no longer hold their coid ---- */
@@ -942,6 +1049,8 @@ static void *shadow_thread(void *arg)
                 int32_t res = 0;
                 ctl_import(cand, &blob, &res);
                 du_sum = 0;
+                du_tail = 0;
+                tail_n = 0;
                 sync_n = 0;
                 sync_miss = 0;
                 pthread_mutex_lock(&g.lock);
@@ -965,7 +1074,12 @@ static void *shadow_thread(void *arg)
             } else {
                 du_sum += fabsf(uc - u_live);
                 sync_n++;
+                if (ph_ticks + SYNC_TAIL_MS >= ms_to_ticks(SYNC_MS)) {
+                    du_tail += fabsf(uc - u_live);  /* after the hand-over has settled */
+                    tail_n++;
+                }
             }
+            float tail_du = tail_n ? du_tail / (float)tail_n : 0.0f;
             if (sync_miss > SYNC_MAX_MISSES) {
                 reject_candidate("missed deadlines during sync");
             } else if (ph_ticks >= ms_to_ticks(SYNC_MS)) {
@@ -985,9 +1099,9 @@ static void *shadow_thread(void *arg)
                 uint64_t at = seen + 1;
                 pthread_mutex_unlock(&g.lock);
                 T->sh.promotions++;
-                T->sh.sync_mean_du = sync_n ? du_sum / (float)sync_n : 0;
-                ev(EV_GOOD, "PROMOTED %s at tick %llu, replacing %s. Ticks without control so far: %u",
-                   nw, (unsigned long long)at, old, T->live.uncontrolled_ticks);
+                T->sh.sync_mean_du = tail_du;
+                ev(EV_GOOD, "PROMOTED %s at tick %llu, replacing %s (sync gap %.2f N). Ticks without control so far: %u",
+                   nw, (unsigned long long)at, old, tail_du, T->live.uncontrolled_ticks);
             }
             break;
         }
@@ -1000,6 +1114,7 @@ static void *shadow_thread(void *arg)
                 g.phase = PH_IDLE;
                 g.watch_until = 0;
                 pthread_mutex_unlock(&g.lock);
+                save_last_good(active->bin);    /* what a restarted pitstopd redeploys */
                 if (standby) {
                     ev(EV_GOOD, "%s confirmed after %d s watch; v%s kept as warm standby",
                        ctl_label(active, lb, sizeof(lb)), WATCH_MS / 1000, standby->version);
@@ -1014,8 +1129,8 @@ static void *shadow_thread(void *arg)
 
         case PH_NAIVE:
             if (cand->coid >= 0) {
-            g.guard_from = cur_tick + GUARD_GRACE;
                 pthread_mutex_lock(&g.lock);
+                g.guard_from = cur_tick + GUARD_GRACE;
                 g.active = g.cand;
                 g.cand = NULL;
                 g.phase = PH_IDLE;
@@ -1170,6 +1285,25 @@ static int handle_register(resmgr_context_t *ctp, const char *line)
     return EOK;
 }
 
+static void *suicide_thread(void *arg)
+{
+    (void)arg;
+    usleep(100000);
+    kill(getpid(), SIGKILL);
+    return NULL;
+}
+
+/* root, or a process whose effective group is the operators' group (telemd). The kernel
+ * fills in the credentials of the connection; the client can't choose them. */
+static int operator_client(resmgr_context_t *ctp)
+{
+    struct _client_info ci;
+    if (ConnectClientInfo(ctp->info.scoid, &ci, 0) == -1) {
+        return 0;
+    }
+    return ci.cred.euid == 0 || ci.cred.egid == PIT_OPS_GID;
+}
+
 static void plant_cmd(int dcmd, float v)
 {
     devctl(plant_fd, dcmd, &v, sizeof(v), NULL);
@@ -1201,6 +1335,10 @@ static int io_write(resmgr_context_t *ctp, io_write_t *msg, RESMGR_OCB_T *ocb)
     int rc = EOK;
     if (strncmp(buf, "register ", 9) == 0) {
         rc = handle_register(ctp, buf);
+    } else if (!operator_client(ctp)) {
+        /* controllers (and anything else unprivileged) may only register: a controller
+         * can't deploy, kill, disarm the safety net or kick the robot */
+        return EPERM;
     } else if (sscanf(buf, "kick %f", &v) == 1 && isfinite(v) && fabsf(v) <= 5.0f) {
         plant_cmd(DCMD_CARTPOLE_KICK, v);
         ev(EV_INFO, "operator kicked the robot (%.1f rad/s)", v);
@@ -1223,6 +1361,12 @@ static int io_write(resmgr_context_t *ctp, io_write_t *msg, RESMGR_OCB_T *ocb)
         } else {
             rc = ESRCH;
         }
+    } else if (strcmp(buf, "crash") == 0) {
+        /* demo: the supervisor itself dies, as hard as it gets. SLM restarts it. Reply to the
+         * writer first; the SIGKILL comes 100 ms later, once the dashboard has the event */
+        ev(EV_BAD, "operator: kill -9 pitstopd itself (pid %d)", (int)getpid());
+        pthread_t th;
+        pthread_create(&th, NULL, suicide_thread, NULL);
     } else if (strncmp(buf, "note ", 5) == 0) {
         /* "note <info|good|warn|bad> <text>": host tools (the AI pit crew) write to the log */
         char lvl[8] = "";
@@ -1267,28 +1411,44 @@ static int io_write(resmgr_context_t *ctp, io_write_t *msg, RESMGR_OCB_T *ocb)
 /* ------------------------------------------------------------------ main */
 static void usage(void)
 {
-    fprintf(stderr, "usage: pitstopd [-b bindir] [-i init_ms] [-l live_cpu_mask] [-m ctl_cpu_mask]\n");
+    fprintf(stderr, "usage: pitstopd [-b bindir] [-i init_ms] [-l live_cpu_mask] [-m ctl_cpu_mask]\n"
+                    "                [-s state_file] [-o event_log (appended)]\n");
 }
 
 int main(int argc, char **argv)
 {
     int opt;
     g.init_ms_default = 1500;
-    while ((opt = getopt(argc, argv, "b:i:l:m:h")) != -1) {
+    while ((opt = getopt(argc, argv, "b:i:l:m:s:o:h")) != -1) {
         switch (opt) {
         case 'b': snprintf(bindir, sizeof(bindir), "%s", optarg); break;
+        case 's': snprintf(statefile, sizeof(statefile), "%s", optarg); break;
+        case 'o':
+            /* event log, appended: a restarted pitstopd continues the same history */
+            if (freopen(optarg, "a", stdout) != NULL) {
+                dup2(fileno(stdout), STDERR_FILENO);
+            }
+            break;
         case 'i': g.init_ms_default = (unsigned)strtoul(optarg, NULL, 0); break;
         case 'l': live_cpu_mask = (unsigned)strtoul(optarg, NULL, 0); break;
         case 'm': ctl_cpu_mask = (unsigned)strtoul(optarg, NULL, 0); break;
         default: usage(); return EXIT_FAILURE;
         }
     }
+    /* explicit priority-inheritance mutexes, all memory locked before any thread runs */
+    rt_pi_mutex_init(&g.lock);
+    rt_pi_mutex_init(&ev_lock);
+    rt_pi_mutex_init(&mb_lock);
+    rt_pi_mutex_init(&cq_lock);
+    if (rt_lock_memory() != 0) {
+        perror("pitstopd: mlockall");
+    }
     cps = rt_cycles_per_sec();
     signal(SIGCHLD, SIG_IGN);       /* children are reaped automatically */
     signal(SIGPIPE, SIG_IGN);
 
-    /* telemetry shared memory */
-    shm_unlink(PITSTOP_SHM);
+    /* telemetry shared memory. Reused, not unlinked and recreated: when SLM restarts a crashed
+     * pitstopd, telemd's existing mapping stays the live object and the dashboard keeps going */
     int sfd = shm_open(PITSTOP_SHM, O_RDWR | O_CREAT, 0644);
     if (sfd == -1 || ftruncate(sfd, sizeof(pit_telem_t)) == -1) {
         perror("pitstopd: shm");
@@ -1351,6 +1511,16 @@ int main(int argc, char **argv)
     }
     ev(EV_INFO, "pitstopd up: 1 kHz live loop (prio %d), safety net in control, budget %d us",
        LIVE_PRIO, BUDGET_US);
+    char last[48];
+    if (load_last_good(last, sizeof(last))) {
+        /* we are a restart (SLM brought us back after a crash): the safety net already holds
+         * the robot; send the last good controller through the full pipeline again */
+        ev(EV_WARN, "RECOVERED: pitstopd restarted, safety net in control; redeploying %s", last);
+        pthread_mutex_lock(&cq_lock);
+        snprintf(cq[cq_head % CMDQ], sizeof(cq[0]), "deploy %s 0", last);
+        cq_head++;
+        pthread_mutex_unlock(&cq_lock);
+    }
 
     dispatch_context_t *ctp = dispatch_context_alloc(dpp);
     for (;;) {

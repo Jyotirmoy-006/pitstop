@@ -72,7 +72,20 @@ typedef struct {
     /* ground truth from the actuator side, counted by plantd itself once commands have started */
     uint64_t stale_steps; /* physics steps that ran on a command older than one period */
     uint64_t cut_steps;   /* physics steps with the motor cut (no command for > 20 ms) */
+    /* access control: opens of /dev/cartpole that QNX refused (mode 0600, owner root) */
+    uint32_t denied_opens;
+    int32_t denied_pid;   /* pid of the most recent refused opener */
 } cp_status_t;
+
+/* ---- least privilege (see docs/SECURITY.md) ----
+ * Controllers run as PIT_CTL_UID, never as root. Only root (pitstopd) may open /dev/cartpole.
+ * telemd drops to PIT_WEB_UID in group PIT_OPS_GID; non-root writers to /dev/pitstop outside
+ * that group may only "register". The IDs need no passwd entry on QNX. */
+#define PIT_CTL_UID   2001     /* first controller uid; each spawn takes the next one     */
+#define PIT_CTL_UIDS  900      /* ... from 2001 to 2900, then wraps                        */
+#define PIT_CTL_GID   2001
+#define PIT_WEB_UID   2002
+#define PIT_OPS_GID   2100
 
 #define DCMD_CARTPOLE_GET    __DIOF(_DCMD_MISC, 0x31, cp_status_t)
 #define DCMD_CARTPOLE_SET    __DIOT(_DCMD_MISC, 0x32, float)

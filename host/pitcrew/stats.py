@@ -45,9 +45,10 @@ try:
             if line.startswith("data: "):
                 f = json.loads(line[6:])
                 break
-    print(f"\nQNX target since boot of pitstopd: {f['prom']} promotions, {f['rej']} rejections, "
-          f"{f['rb']} rollbacks, {f['fo']} failovers")
-    print(f"  ticks without any controller: {f['unc']}    live deadline misses: {f['miss']}    "
-          f"robot fallen now: {bool(f['fallen'])}")
+    print(f"\nQNX counters since pitstopd last started (each run restarts it, so this is the last run only): "
+          f"{f['prom']} promotions, {f['rej']} rejections, {f['rb']} rollbacks, {f['fo']} failovers")
+    print(f"  ticks without a motor command: {f['unc']}    controller answers over the 300 us budget "
+          f"(covered in the same tick by the standby or safety net): {f['miss']}    "
+          f"actuator motor-cut steps: {f.get('pcut', '?')}    robot fallen now: {bool(f['fallen'])}")
 except Exception as e:  # noqa: BLE001
     print(f"\n(QNX target not reachable: {e})")

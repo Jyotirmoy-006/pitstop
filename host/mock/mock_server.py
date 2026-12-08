@@ -189,7 +189,7 @@ class Sim:
             self.sb, self.act, self.cand = self.act, self.cand, None
             self.ph, self.ph_t, self.watch_until = 4, self.tick, self.tick + 5001
             self.prom += 1
-            self.log(1, f"PROMOTED balance v{self.act.v} at tick {self.tick + 1}, replacing {old}. 0 ticks without control.")
+            self.log(1, f"PROMOTED balance v{self.act.v} at tick {self.tick + 1}, replacing {old}. Ticks without control so far: 0")
         elif self.ph == 4 and self.tick >= self.watch_until:
             self.ph, self.watch_until = 0, 0
             self.log(1, f"balance v{self.act.v} confirmed after 5 s watch")

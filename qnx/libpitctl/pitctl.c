@@ -10,6 +10,7 @@
 #include <unistd.h>
 #include <sys/iomsg.h>
 #include <sys/neutrino.h>
+#include <sys/procmgr.h>
 
 #include "pitctl.h"
 #include "../common/rtutil.h"
@@ -21,6 +22,29 @@ typedef union {
     pit_export_msg_t exp;
     pit_import_msg_t imp;
 } pit_any_msg_t;
+
+/*
+ * Defence in depth, after registering: a controller only ever needs MsgReceive/MsgReply.
+ * Deny and LOCK (so not even a later exec of a setuid binary can regain them) the QNX process
+ * manager abilities to create processes, change identity, attach pathnames, do port I/O,
+ * attach interrupts, map physical memory or touch other processes. This applies whether the
+ * process runs as root or not. The hard boundary is still the uid pitstopd spawns it with.
+ */
+#define PIT_DENY(aid) (PROCMGR_ADN_ROOT | PROCMGR_ADN_NONROOT | PROCMGR_AOP_DENY | PROCMGR_AOP_LOCK | (aid))
+static void drop_abilities(void)
+{
+    if (procmgr_ability(0,
+                        PIT_DENY(PROCMGR_AID_SPAWN), PIT_DENY(PROCMGR_AID_FORK),
+                        PIT_DENY(PROCMGR_AID_SETUID), PIT_DENY(PROCMGR_AID_SETGID),
+                        PIT_DENY(PROCMGR_AID_SPAWN_SETUID), PIT_DENY(PROCMGR_AID_SPAWN_SETGID),
+                        PIT_DENY(PROCMGR_AID_PATHSPACE), PIT_DENY(PROCMGR_AID_IO),
+                        PIT_DENY(PROCMGR_AID_INTERRUPT), PIT_DENY(PROCMGR_AID_MEM_PHYS),
+                        PIT_DENY(PROCMGR_AID_SIGNAL), PIT_DENY(PROCMGR_AID_XPROCESS_DEBUG),
+                        PIT_DENY(PROCMGR_AID_XPROCESS_MEM_READ), PIT_DENY(PROCMGR_AID_REBOOT),
+                        PROCMGR_AID_EOL) != EOK) {
+        fprintf(stderr, "pitctl: procmgr_ability failed\n");
+    }
+}
 
 static int register_with_pitstopd(int chid, const pitctl_ops_t *ops)
 {
@@ -60,11 +84,13 @@ int pitctl_main(int argc, char **argv, const pitctl_ops_t *ops)
     rt_pin(cpu_mask);
 
     /*
-     * Flags 0 on purpose: no _NTO_CHF_UNBLOCK, so when pitstopd's MsgSend() times out
+     * No _NTO_CHF_UNBLOCK, on purpose: so when pitstopd's MsgSend() times out
      * (TimerTimeout) the client is released immediately even if we are still computing.
      * A slow controller can never hold the live loop hostage.
      */
-    int chid = ChannelCreate(0);
+    /* _NTO_CHF_DISCONNECT: the kernel tells us when pitstopd's connection goes away (it was
+     * restarted after a crash). An orphaned controller then exits instead of lingering. */
+    int chid = ChannelCreate(_NTO_CHF_DISCONNECT);
     if (chid == -1) {
         perror("ChannelCreate");
         return EXIT_FAILURE;
@@ -76,6 +102,7 @@ int pitctl_main(int argc, char **argv, const pitctl_ops_t *ops)
     if (register_with_pitstopd(chid, ops) != 0) {
         return EXIT_FAILURE;
     }
+    drop_abilities();
 
     pit_any_msg_t msg;
     for (;;) {
@@ -88,7 +115,10 @@ int pitctl_main(int argc, char **argv, const pitctl_ops_t *ops)
             return EXIT_FAILURE;
         }
         if (rcvid == 0) {
-            continue;   /* pulses: nothing to do */
+            if (msg.pulse.code == _PULSE_CODE_DISCONNECT) {
+                return EXIT_SUCCESS;    /* pitstopd is gone; a restarted one deploys afresh */
+            }
+            continue;   /* other pulses: nothing to do */
         }
         switch (msg.type) {
         case PIT_MSG_COMPUTE: {

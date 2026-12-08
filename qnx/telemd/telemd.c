@@ -18,6 +18,7 @@
 #include <string.h>
 #include <unistd.h>
 #include <signal.h>
+#include <grp.h>
 #include <netinet/in.h>
 #include <arpa/inet.h>
 #include <sys/mman.h>
@@ -44,6 +45,22 @@ typedef struct {
 static client_t cli[MAXCLI];
 static const pit_telem_t *T;
 static char wwwdir[256] = "/data/pitstop/www";
+static int demo_mode;          /* -d: allow the demo's fault-injection commands over HTTP */
+
+/* Fault injection exists for the demo (kill a controller, disarm the safety net, the naive
+ * restart baseline, the CPU storm). A deployment runs telemd without -d, and then these are
+ * refused here, before they reach /dev/pitstop. */
+static int demo_only(const char *line)
+{
+    static const char *const cmds[] = { "kill", "safety", "naive", "load", "crash" };
+    for (size_t i = 0; i < sizeof(cmds) / sizeof(cmds[0]); i++) {
+        size_t n = strlen(cmds[i]);
+        if (strncmp(line, cmds[i], n) == 0 && (line[n] == ' ' || line[n] == '\0')) {
+            return 1;
+        }
+    }
+    return 0;
+}
 
 /*
  * AI pit crew mailbox. The language model and the QNX compiler run on the development host
@@ -164,6 +181,11 @@ static void do_cmd(int fd, const char *body, size_t len)
     line[len] = '\0';
     if (strncmp(line, "register", 8) == 0) {   /* only controllers may register */
         reply(fd, "403 Forbidden", "text/plain", "forbidden\n", 10);
+        return;
+    }
+    if (!demo_mode && demo_only(line)) {
+        static const char msg[] = "fault injection is only enabled in demo mode (telemd -d)\n";
+        reply(fd, "403 Forbidden", "text/plain", msg, sizeof(msg) - 1);
         return;
     }
     int d = open(PITSTOP_DEV, O_WRONLY);
@@ -362,6 +384,14 @@ static int handle_request(client_t *c)
         if (c->rlen < hlen + clen) {
             return 2;
         }
+        /* A browser only sends a custom header from our own page (cross-site requests with one
+         * need a CORS preflight, which telemd never grants), so another web site open in the
+         * same browser can't post commands to the robot. */
+        if (find_header(c->rbuf, end, "x-pitstop:") == NULL) {
+            static const char msg[] = "missing X-PitStop header\n";
+            reply(c->fd, "403 Forbidden", "text/plain", msg, sizeof(msg) - 1);
+            return 0;
+        }
         const char *body = c->rbuf + hlen;
         if (strcmp(path, "/api/cmd") == 0) {
             do_cmd(c->fd, body, clen);
@@ -463,12 +493,13 @@ static size_t build_frame(char *o, size_t cap, uint64_t *ev_seen)
         "\"p99\":%.1f,\"latmax\":%.1f,\"miss\":%u,\"fo\":%u,\"rb\":%u,\"safety\":%u,"
         "\"watch\":%u,\"wp\":%.3f,\"unc\":%u,"
         "\"jp50\":%.0f,\"jp99\":%.0f,\"jp999\":%.0f,\"jall\":%.0f,\"stalls\":%u,"
-        "\"gd\":%u,\"pstale\":%llu,\"pcut\":%llu,\"fpk\":%.2f,\"lp99\":%.0f,\"lmax\":%.0f,\"act\":",
+        "\"gd\":%u,\"pstale\":%llu,\"pcut\":%llu,\"pcutall\":%llu,\"fpk\":%.2f,\"lp99\":%.0f,\"lmax\":%.0f,\"act\":",
         (unsigned long long)L.tick, L.t, L.s.x, L.s.xd, L.s.th, L.s.thd, L.force, L.fallen,
         L.source, L.jitter_us, L.jitter_max_us, L.lat_us, L.lat_p99_us, L.lat_max_us,
         L.misses_total, L.failovers, L.rollbacks, L.safety_on, L.watch, L.watch_progress,
         L.uncontrolled_ticks, L.jit_p50_us, L.jit_p99_us, L.jit_p999_us, L.jit_all_max_us,
         L.stalls, L.guards, (unsigned long long)L.plant_stale, (unsigned long long)L.plant_cut,
+        (unsigned long long)L.plant_cut_total,
         L.force_peak, L.loop_p99_us, L.loop_max_us);
     n += json_ctl(o + n, cap - n, (int)L.has_active, &L.active);
     n += (size_t)snprintf(o + n, cap - n, ",\"sb\":");
@@ -486,6 +517,9 @@ static size_t build_frame(char *o, size_t cap, uint64_t *ev_seen)
 
     uint64_t head = T->ev_head;
     uint64_t from = *ev_seen;
+    if (from > head) {
+        from = 0;               /* pitstopd was restarted: its event counter started again */
+    }
     if (head - from > 16) {
         from = head - 16;
     }
@@ -510,9 +544,10 @@ static size_t build_frame(char *o, size_t cap, uint64_t *ev_seen)
 int main(int argc, char **argv)
 {
     int port = 8080, opt;
-    while ((opt = getopt(argc, argv, "p:w:")) != -1) {
+    while ((opt = getopt(argc, argv, "p:w:d")) != -1) {
         if (opt == 'p') port = atoi(optarg);
         if (opt == 'w') snprintf(wwwdir, sizeof(wwwdir), "%s", optarg);
+        if (opt == 'd') demo_mode = 1;
     }
     signal(SIGPIPE, SIG_IGN);
     rt_set_prio(TELEMD_PRIO);
@@ -550,7 +585,17 @@ int main(int argc, char **argv)
     for (int i = 0; i < MAXCLI; i++) {
         cli[i].fd = -1;
     }
-    printf("telemd: dashboard on port %d (prio %d)\n", port, TELEMD_PRIO);
+    /* Least privilege: everything that needed root is done (shared memory mapped, port bound).
+     * From here on telemd is an unprivileged process in the operators' group, which is what
+     * lets it write commands to /dev/pitstop. A bug in the HTTP code can't open the actuator. */
+    if (getuid() == 0) {
+        if (setgroups(0, NULL) != 0 || setgid(PIT_OPS_GID) != 0 || setuid(PIT_WEB_UID) != 0) {
+            perror("telemd: dropping root");
+            return EXIT_FAILURE;
+        }
+    }
+    printf("telemd: dashboard on port %d (prio %d, uid %d, %s mode)\n", port, TELEMD_PRIO,
+           (int)getuid(), demo_mode ? "demo" : "operator");
     fflush(stdout);
 
     static char frame[16384];

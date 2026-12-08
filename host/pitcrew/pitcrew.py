@@ -176,7 +176,7 @@ class Target:
         raise RuntimeError(f"no telemetry from {self.base} (is the QNX target running?)")
 
     def _post(self, path, body):
-        req = urllib.request.Request(self.base + path, data=body.encode(), method="POST")
+        req = urllib.request.Request(self.base + path, data=body.encode(), headers={"X-PitStop": "1"}, method="POST")
         try:
             with urllib.request.urlopen(req, timeout=10) as r:
                 return r.status, r.read().decode(errors="replace")

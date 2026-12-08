@@ -12,6 +12,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <time.h>
+#include <sys/mman.h>
 #include <sys/neutrino.h>
 #include <sys/syspage.h>
 #include <sys/siginfo.h>
@@ -35,6 +36,25 @@ static inline float rt_cyc_to_us(uint64_t dc, uint64_t cps)
 }
 
 /* Set calling thread to SCHED_FIFO at prio. */
+/* Priority inheritance is the QNX default for mutexes; set it explicitly anyway, so the
+ * real-time argument doesn't rest on a default. */
+static inline int rt_pi_mutex_init(pthread_mutex_t *m)
+{
+    pthread_mutexattr_t a;
+    pthread_mutexattr_init(&a);
+    pthread_mutexattr_setprotocol(&a, PTHREAD_PRIO_INHERIT);
+    int rc = pthread_mutex_init(m, &a);
+    pthread_mutexattr_destroy(&a);
+    return rc;
+}
+
+/* Fault in and lock all memory, now and for future allocations, so a 1 kHz loop never
+ * takes a page fault on first touch. */
+static inline int rt_lock_memory(void)
+{
+    return mlockall(MCL_CURRENT | MCL_FUTURE);
+}
+
 static inline int rt_set_prio(int prio)
 {
     struct sched_param sp;

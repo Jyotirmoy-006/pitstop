@@ -216,7 +216,7 @@
       <circle cx="16" cy="16" r="2" fill="#39e07f"/>
     </svg>
     <h1>PitStop</h1>
-    <span class="tag">change the controller of a running robot without missing a 1 ms deadline</span>
+    <span class="tag">change the controller of a running robot between two 1 ms control ticks</span>
   </div>
   <div class="status">
     <span class="lamp"><i class="led" id="lamp-link"></i><span id="lamp-link-t">QNX 8.0 · connecting</span></span>
@@ -253,7 +253,7 @@
     <section class="plate">
       <h2>Real-time evidence <span class="sub">measured on the QNX target</span></h2>
       <div class="stats">
-        <div class="stat" id="s-unc"><div class="n">–</div><div class="l" id="s-unc-l">ticks without control under PitStop</div></div>
+        <div class="stat" id="s-unc"><div class="n">–</div><div class="l" id="s-unc-l">ticks without a motor command under PitStop</div></div>
         <div class="stat" id="s-miss"><div class="n">–</div><div class="l">late answers, covered in the same tick</div></div>
         <div class="stat" id="s-p99"><div class="n">–</div><div class="l">controller MsgSend p99, µs (budget 300)</div></div>
         <div class="stat" id="s-jit"><div class="n">–</div><div class="l" id="s-jit-l">timer jitter p99, µs</div></div>
@@ -276,9 +276,11 @@
         <button class="key bad" data-cmd="deploy v3_slow">v3 slow</button>
         <button class="key bad" data-cmd="deploy v3_timebomb">v3 time-bomb</button>
         <button class="key bad" data-cmd="deploy v3_drift">v3 drift</button>
+        <button class="key bad" data-cmd="deploy v3_rogue" title="balances well, but tries to open /dev/cartpole and drive the motor itself">v3 rogue</button>
       </div>
       <div class="bay2"><span class="label"><span class="num">3</span>Chaos</span>
         <button class="key bad" data-cmd="kill active">kill -9 active</button>
+        <button class="key bad" data-cmd="crash" title="kill -9 the supervisor itself: QNX SLM restarts it">kill -9 pitstopd</button>
         <button class="key warn" id="btn-load">CPU storm</button>
         <button class="key info" data-cmd="kick -0.8">◀ kick</button>
         <button class="key info" data-cmd="kick 0.8">kick ▶</button>
@@ -339,11 +341,12 @@ let S = null, lastFrame = 0, windOn = false;
 const HIST = 600;                         // 20 s at 30 fps
 const hist = { th: [], gth: [], lat: [] };
 const seenEv = new Set();
+let maxEv = 0;
 let kickAt = -1e9, kickDir = 1;
 
 /* ------------------------------------------------------------------ commands */
 function send(cmd) {
-  fetch("/api/cmd", { method: "POST", body: cmd }).then(async (r) => {
+  fetch("/api/cmd", { method: "POST", headers: { "X-PitStop": "1" }, body: cmd }).then(async (r) => {
     if (!r.ok) addLog({ t: S ? S.t : 0, l: 2, m: `command "${cmd}" refused: ${(await r.text()).trim()}` });
   });
 }
@@ -355,7 +358,7 @@ $("#btn-wind").onclick = () => { windOn = !windOn; send(windOn ? "wind 1.0" : "w
 function sendGoal(g) {
   g = (g || "").trim();
   if (!g) return;
-  fetch("/api/ai/goal", { method: "POST", body: g }).then(async (r) => {
+  fetch("/api/ai/goal", { method: "POST", headers: { "X-PitStop": "1" }, body: g }).then(async (r) => {
     if (!r.ok) addLog({ t: S ? S.t : 0, l: 2, m: `pit crew: ${(await r.text()).trim()}` });
   });
 }
@@ -420,13 +423,16 @@ function addLog(e) {
 }
 
 const BANNERS = [
-  [/^PROMOTED (.+?) at tick (\d+)/, 1, (m) => ["PROMOTED", `${m[1]} took over at tick ${m[2]} · 0 ticks without control`]],
+  [/^PROMOTED (.+?) at tick (\d+).*?Ticks without control so far: (\d+)/, 1,
+   (m) => ["PROMOTED", `${m[1]} took over at tick ${m[2]} · ${m[3]} ticks without a motor command`]],
   [/^REJECTED (.+?): (.+?)\. Robot never noticed/, 3, (m) => ["REJECTED", `${m[1]}: ${m[2]}. The robot never noticed.`]],
   [/^ghost lap PASSED: (.+?) ->/, 1, (m) => ["GHOST LAP PASSED", m[1]]],
   [/^ROLLBACK: (.+?) left the envelope/, 2, (m) => ["ROLLBACK", `${m[1]} left the ±6° envelope · previous version back in the same tick`]],
   [/^GUARD: (.+?) drove the robot to (-?[\d.]+) deg/, 3, (m) => ["GUARD", `${m[1]} reached ${m[2]}° after its watch · hard limit 12°, standby took over`]],
   [/^(.+?) DIED at tick (\d+)/, 2, (m) => ["FAILOVER", `${m[1]} died · standby took over in the same tick`]],
   [/missed 3 deadlines/, 2, () => ["FAILOVER", "active controller missed 3 deadlines · standby took over"]],
+  [/^SECURITY: (.+?) tried to open \/dev\/cartpole/, 3, (m) => ["ACCESS DENIED", `${m[1]} tried to drive the motor around PitStop · QNX refused it (actuator is root-only)`]],
+  [/^RECOVERED: pitstopd restarted/, 2, () => ["PITSTOPD RESTARTED", "SLM brought the supervisor back · safety net holds the robot · redeploying the last good controller"]],
   [/robot had NO controller for (\d+) ms -> it fell/, 3, (m) => ["ROBOT DOWN", `naive restart: ${m[1]} ms without a controller`]],
   [/^AI pit crew: (ai v\d+) in control\. (.+)/, 1, (m) => ["AI GOAL MET", `${m[1]}: ${m[2]}`]],
   [/^AI pit crew: (ai v\d+) sandbox rejected: (.+)/, 3, (m) => ["SANDBOX BLOCKED", `${m[1]}: ${m[2]}`]],
@@ -460,7 +466,11 @@ function connect() {
     push(hist.th, S.th * DEG);
     push(hist.gth, S.ghost.on ? S.ghost.th * DEG : null);
     push(hist.lat, S.lat);
-    for (const e of S.ev) if (!seenEv.has(e.s)) { seenEv.add(e.s); addLog(e); if (!first) maybeBanner(e); }
+    for (const e of S.ev) {
+      if (e.s < maxEv) seenEv.clear();          // pitstopd restarted: its event numbers start again
+      maxEv = e.s;
+      if (!seenEv.has(e.s)) { seenEv.add(e.s); addLog(e); if (!first) maybeBanner(e); }
+    }
     first = false;
     updatePanels();
     updateCrew(S.ai);
@@ -515,7 +525,7 @@ function updatePanels() {
   // the actuator's own count: plantd saw a skipped control update or a cut motor (ground truth)
   const pc = s.pcut || 0, ps = s.pstale || 0;
   stat("#s-unc", unc, unc === 0 && pc === 0);
-  $("#s-unc-l").textContent = `ticks without control · actuator saw ${ps} skipped updates, ${pc} motor-cut steps`;
+  $("#s-unc-l").textContent = `ticks without a motor command · actuator saw ${ps} skipped updates, ${pc} motor-cut steps`;
   stat("#s-miss", s.miss, s.miss === 0, unc === 0);
   stat("#s-p99", s.p99.toFixed(0), s.p99 < 300);
   // green < 250 us; amber while the tick still lands inside its 1 ms period; red beyond that

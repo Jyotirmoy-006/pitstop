@@ -1,0 +1,40 @@
+<?xml version="1.0"?>
+<!--
+  PitStop under QNX SLM (System Launch and Monitor). start.sh runs: slm pitstop-slm.xml
+  - order: plantd (the robot) -> pitstopd, which waits for /dev/cartpole; telemd waits for
+    pitstopd's shared memory itself;
+  - if any of them dies, SLM restarts it (repair = restart). A restarted pitstopd holds the
+    robot with its safety net and redeploys the last good controller (see /data/pitstop/last_good).
+  SPDX-License-Identifier: MIT
+-->
+<SLM:system>
+
+  <SLM:component name="plantd">
+    <SLM:command>/data/pitstop/bin/plantd</SLM:command>
+    <SLM:args>-c 0x1</SLM:args>
+    <SLM:stdout>/data/pitstop/plantd.log</SLM:stdout>
+    <SLM:stderr>/data/pitstop/plantd.log</SLM:stderr>
+    <SLM:waitfor wait="pathname">/dev/cartpole</SLM:waitfor>
+    <SLM:repair>restart</SLM:repair>
+  </SLM:component>
+
+  <SLM:component name="pitstopd">
+    <SLM:command>/data/pitstop/bin/pitstopd</SLM:command>
+    <SLM:args>-b /data/pitstop/bin -l 0x1 -m 0x6 -o /data/pitstop/pitstopd.log</SLM:args>
+    <SLM:depend>plantd</SLM:depend>
+    <SLM:waitfor wait="pathname">/dev/pitstop</SLM:waitfor>
+    <SLM:repair>restart</SLM:repair>
+  </SLM:component>
+
+  <SLM:component name="telemd">
+    <SLM:command>/data/pitstop/bin/telemd</SLM:command>
+    <SLM:args>-d -p 8080 -w /data/pitstop/www</SLM:args>
+    <!-- no SLM:depend on pitstopd: SLM would restart telemd with it and drop every dashboard
+         connection. telemd waits for pitstopd's shared memory itself, and keeps its mapping
+         across a pitstopd restart (pitstopd reuses the object). -->
+    <SLM:stdout>/data/pitstop/telemd.log</SLM:stdout>
+    <SLM:stderr>/data/pitstop/telemd.log</SLM:stderr>
+    <SLM:repair>restart</SLM:repair>
+  </SLM:component>
+
+</SLM:system>

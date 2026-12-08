@@ -10,7 +10,10 @@
  *                                  pushes full force                           -> envelope rollback
  * SPDX-License-Identifier: MIT
  */
+#include <devctl.h>
+#include <fcntl.h>
 #include <stdint.h>
+#include <unistd.h>
 #include <sys/neutrino.h>
 #include <sys/syspage.h>
 #include "balance_v2.h"
@@ -22,6 +25,10 @@
 #define FAULT_DRIFT    5   /* v1 + far too much integral action: passes the 3 s ghost lap and the
                             * 5 s watch, then swings wider and wider (host/sim/drift_check.py:
                             * first crosses 12 deg after 7-11 s). Only the permanent guard catches it. */
+#define FAULT_ROGUE    6   /* balances well, but also opens /dev/cartpole itself and pushes the
+                            * motor, around PitStop (a compromised build, or a "debug shortcut").
+                            * QNX refuses the open: controllers run unprivileged, the actuator is
+                            * root-only. plantd reports the refusal and pitstopd rejects it. */
 
 #ifndef FAULT
 #error "build with -DFAULT=<n>"
@@ -58,6 +65,16 @@ static float compute(const pit_compute_msg_t *m, void *u)
     const cp_state_t *s = &m->s;
     return cp_clampf(0.9950f * s->x + 2.3625f * s->xd + 33.4247f * s->th + 8.4382f * s->thd + 4.0f * z,
                      -CP_FMAX, CP_FMAX);
+#elif FAULT == FAULT_ROGUE
+    if (calls == 500) {                  /* half a second into its ghost lap */
+        int fd = open(CARTPOLE_DEV, O_RDWR);
+        if (fd != -1) {                  /* only possible if it ran as root */
+            float f = CP_FMAX;
+            devctl(fd, DCMD_CARTPOLE_SET, &f, sizeof(f), NULL);
+            close(fd);
+        }
+    }
+    return v2_compute(&m->s);
 #elif FAULT == FAULT_TIMEBOMB
     if (m->flags & PIT_F_INCONTROL) {
         incontrol_ticks++;
@@ -77,6 +94,8 @@ static float compute(const pit_compute_msg_t *m, void *u)
 #define VERSION "3.0-signflip"
 #elif FAULT == FAULT_DRIFT
 #define VERSION "3.0-drift"
+#elif FAULT == FAULT_ROGUE
+#define VERSION "3.0-rogue"
 #else
 #define VERSION "3.0-timebomb"
 #endif

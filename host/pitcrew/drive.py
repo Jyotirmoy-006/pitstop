@@ -26,7 +26,7 @@ def frame():
 f = frame()
 if f["ai"]["host"] < 0 or f["ai"]["host"] > 6000:
     sys.exit("pit crew is not connected (host/wsl/pitstop.sh crew)")
-urllib.request.urlopen(urllib.request.Request(BASE + "/api/ai/goal", data=goal.encode(), method="POST"))
+urllib.request.urlopen(urllib.request.Request(BASE + "/api/ai/goal", data=goal.encode(), headers={"X-PitStop": "1"}, method="POST"))
 print(f"queued: {goal}")
 t0, last = time.time(), None
 seen_busy = False

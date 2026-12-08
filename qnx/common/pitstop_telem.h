@@ -58,6 +58,8 @@ typedef struct {
     uint32_t guards;             /* permanent hard-limit trips (outside the watch window)       */
     uint64_t plant_stale;        /* actuator steps on a skipped update while PitStop was in charge */
     uint64_t plant_cut;          /* actuator steps with the motor cut while PitStop was in charge  */
+    uint64_t plant_cut_total;    /* plantd's own count since the robot started, whoever was (not)
+                                  * in charge: shows the gap while pitstopd itself was restarting */
     float force_peak;            /* max |force| over the last 1000 ticks (true 1 kHz peak)       */
     float loop_p99_us;           /* whole tick, timer wake -> motor command written: p99 / max   */
     float loop_max_us;           /* over the last 1000 ticks. The real deadline is this < 1 ms.  */
