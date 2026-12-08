@@ -31,7 +31,7 @@ typedef union {
  * process runs as root or not. The hard boundary is still the uid pitstopd spawns it with.
  */
 #define PIT_DENY(aid) (PROCMGR_ADN_ROOT | PROCMGR_ADN_NONROOT | PROCMGR_AOP_DENY | PROCMGR_AOP_LOCK | (aid))
-static void drop_abilities(void)
+static int drop_abilities(void)
 {
     if (procmgr_ability(0,
                         PIT_DENY(PROCMGR_AID_SPAWN), PIT_DENY(PROCMGR_AID_FORK),
@@ -42,8 +42,10 @@ static void drop_abilities(void)
                         PIT_DENY(PROCMGR_AID_SIGNAL), PIT_DENY(PROCMGR_AID_XPROCESS_DEBUG),
                         PIT_DENY(PROCMGR_AID_XPROCESS_MEM_READ), PIT_DENY(PROCMGR_AID_REBOOT),
                         PROCMGR_AID_EOL) != EOK) {
-        fprintf(stderr, "pitctl: procmgr_ability failed\n");
+        fprintf(stderr, "pitctl: procmgr_ability failed: refusing to run with full abilities\n");
+        return -1;
     }
+    return 0;
 }
 
 static int register_with_pitstopd(int chid, const pitctl_ops_t *ops)
@@ -102,7 +104,9 @@ int pitctl_main(int argc, char **argv, const pitctl_ops_t *ops)
     if (register_with_pitstopd(chid, ops) != 0) {
         return EXIT_FAILURE;
     }
-    drop_abilities();
+    if (drop_abilities() != 0) {
+        return EXIT_FAILURE;     /* pitstopd sees it die and rejects it */
+    }
 
     pit_any_msg_t msg;
     for (;;) {

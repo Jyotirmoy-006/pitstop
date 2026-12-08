@@ -432,6 +432,7 @@ const BANNERS = [
   [/^GUARD: (.+?) drove the robot to (-?[\d.]+) deg/, 3, (m) => ["GUARD", `${m[1]} reached ${m[2]}° after its watch · hard limit 12°, standby took over`]],
   [/^(.+?) DIED at tick (\d+)/, 2, (m) => ["FAILOVER", `${m[1]} died · standby took over in the same tick`]],
   [/missed 3 deadlines/, 2, () => ["FAILOVER", "active controller missed 3 deadlines · standby took over"]],
+  [/^(.+?) missed too many deadlines .*?worst call (\d+) us/, 2, (m) => ["FAILOVER", `${m[1]} was late too often (worst call ${m[2]} µs) · standby took over`]],
   [/^SECURITY: (.+?) tried to open \/dev\/cartpole/, 3, (m) => ["ACCESS DENIED", `${m[1]} tried to drive the motor around PitStop · QNX refused it (actuator is root-only)`]],
   [/^RECOVERED: pitstopd restarted/, 2, () => ["PITSTOPD RESTARTED", "SLM brought the supervisor back · safety net holds the robot · redeploying the last good controller"]],
   [/robot had NO controller for (\d+) ms -> it fell/, 3, (m) => ["ROBOT DOWN", `naive restart: ${m[1]} ms without a controller`]],

@@ -1,8 +1,8 @@
 /*
- * pitstopd - change the controller of a running robot without missing a 1 ms deadline.
+ * pitstopd - change the controller of a running robot between two 1 kHz control ticks.
  *
  * Threads
- *   live    (prio 60)  1 kHz timer pulse -> read /dev/cartpole -> MsgSend(active, budget 300 us)
+ *   live    (prio 60)  1 kHz timer pulse -> read /dev/cartpole -> MsgSend(active, 300 us budget, enforced at the 1 ms clock tick)
  *                      -> write force. Fails over to the warm standby, then to a built-in
  *                      safety-net LQR, inside the same tick. Rolls back during the watch window
  *                      if the robot leaves its envelope.
@@ -65,6 +65,7 @@ extern char **environ;
 #define GHOST_MAX_RAD    0.20944f   /* 12 deg: ghost lap fails above this                 */
 #define GHOST_MAX_MISSES 5
 #define SYNC_MAX_MISSES  2
+#define LIVE_MISS_LIMIT  100    /* live_miss_score at which the active controller is replaced */
 #define SYNC_TAIL_MS     50     /* reported, not gated: mean |u_cand - u_live| over the last 50 ms.
                                 * Legitimate upgrades differ by up to ~7 N there (other gains),
                                 * so equality is no safety test: host/sim/sync_gate_check.py  */
@@ -87,6 +88,8 @@ typedef struct {
     char version[24];
     uint32_t calls, misses;
     uint32_t live_consec_miss;  /* consecutive live misses (live thread only) */
+    uint32_t live_miss_score;   /* +10 per live miss, -1 per answer in time: a controller late
+                                 * on more than 1 in 10 calls reaches the limit (live thread) */
     float lat_last_us, lat_max_us;
 } ctl_t;
 
@@ -186,7 +189,7 @@ static inline uint64_t ms_to_ticks(unsigned ms) { return ms; }   /* 1 tick = 1 m
 static int ctl_call(ctl_t *c, uint16_t flags, float t, const cp_state_t *s, float *force, float *lat_us)
 {
     pit_compute_msg_t m;
-    pit_compute_reply_t r;
+    pit_compute_reply_t r = { .status = -1, .force = NAN };
     /* Every call looks the same to the controller, whatever it is for (ghost lap, sync, in
      * control, standby): no mode flag, the supervisor's wall clock, a per-controller counter.
      * Otherwise a controller could behave well only while it is being tested. */
@@ -197,9 +200,11 @@ static int ctl_call(ctl_t *c, uint16_t flags, float t, const cp_state_t *s, floa
     m.seq = c->calls;
     m.t = now_t;
     m.s = *s;
-    uint64_t to = (uint64_t)BUDGET_US * 1000ULL;
     uint64_t c0 = ClockCycles();
-    /* TimerTimeout arms a timeout for the very next blocking kernel call: the MsgSend */
+    /* TimerTimeout arms a timeout for the very next blocking kernel call, the MsgSend. QNX 8
+     * fires it at the next 1 ms clock tick, so a hung call is cut off within about 1.2 ms
+     * (measured: docs/CODELAB.md). */
+    uint64_t to = (uint64_t)BUDGET_US * 1000ULL;
     TimerTimeout(CLOCK_MONOTONIC, _NTO_TIMEOUT_SEND | _NTO_TIMEOUT_REPLY, NULL, &to, NULL);
     long rc = MsgSend(c->coid, &m, sizeof(m), &r, sizeof(r));
     int err = errno;
@@ -405,14 +410,18 @@ static void *live_thread(void *arg)
             if (rc == 0) {
                 src = SRC_ACTIVE;
                 a->live_consec_miss = 0;
+                if (a->live_miss_score) {
+                    a->live_miss_score--;
+                }
             } else {
                 u = NAN;            /* this tick: standby or safety net answers instead */
                 if (rc == ETIMEDOUT) {
                     misses_total++;
                     a->live_consec_miss++;
+                    a->live_miss_score += 10;
                 }
                 int dead = (rc != ETIMEDOUT && rc != EINTR);
-                if (dead || a->live_consec_miss >= 3) {
+                if (dead || a->live_consec_miss >= 3 || a->live_miss_score >= LIVE_MISS_LIMIT) {
                     /* same tick failover: standby first, else safety net */
                     pthread_mutex_lock(&g.lock);
                     g.guard_from = cur_tick + GUARD_GRACE;
@@ -424,9 +433,9 @@ static void *live_thread(void *arg)
                         doom_locked(a);
                     }
                     pthread_mutex_unlock(&g.lock);
-                    ev(EV_BAD, "%s %s at tick %llu -> %s took over in the same tick",
-                       ctl_label(a, lb, sizeof(lb)), dead ? "DIED" : "missed 3 deadlines",
-                       (unsigned long long)tick, sb ? "standby" : "safety net");
+                    ev(EV_BAD, "%s %s at tick %llu (worst call %.0f us, budget %d us) -> %s took over in the same tick",
+                       ctl_label(a, lb, sizeof(lb)), dead ? "DIED" : a->live_consec_miss >= 3 ? "missed 3 deadlines" : "missed too many deadlines",
+                       (unsigned long long)tick, a->lat_max_us, BUDGET_US, sb ? "standby" : "safety net");
                     if (sb && ctl_call(sb, PIT_F_LIVE | PIT_F_INCONTROL, t, &st.s, &u, &lat) == 0) {
                         src = SRC_STANDBY;
                     }
@@ -1384,7 +1393,7 @@ static int io_write(resmgr_context_t *ctp, io_write_t *msg, RESMGR_OCB_T *ocb)
     } else if (sscanf(buf, "kick %f", &v) == 1 && isfinite(v) && fabsf(v) <= 5.0f) {
         plant_cmd(DCMD_CARTPOLE_KICK, v);
         ev(EV_INFO, "operator kicked the robot (%.1f rad/s)", v);
-    } else if (strncmp(buf, "reset", 5) == 0) {
+    } else if (strcmp(buf, "reset") == 0) {
         plant_cmd(DCMD_CARTPOLE_RESET, 0.02f);
         ev(EV_INFO, "robot reset");
     } else if (sscanf(buf, "wind %f", &v) == 1 && isfinite(v) && fabsf(v) <= 10.0f) {
@@ -1447,7 +1456,7 @@ static int io_write(resmgr_context_t *ctp, io_write_t *msg, RESMGR_OCB_T *ocb)
         pthread_mutex_unlock(&g.lock);
         ev(EV_INFO, "safety net %s", strcmp(who, "on") == 0 ? "armed" : "disarmed");
     } else if (strncmp(buf, "deploy ", 7) == 0 || strncmp(buf, "naive ", 6) == 0 ||
-               strncmp(buf, "abort", 5) == 0 || strncmp(buf, "load ", 5) == 0) {
+               strcmp(buf, "abort") == 0 || strncmp(buf, "load ", 5) == 0) {
         pthread_mutex_lock(&cq_lock);
         if (cq_head - cq_tail < CMDQ) {
             snprintf(cq[cq_head % CMDQ], sizeof(cq[0]), "%s", buf);

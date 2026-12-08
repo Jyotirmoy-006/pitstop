@@ -35,7 +35,6 @@ static inline float rt_cyc_to_us(uint64_t dc, uint64_t cps)
     return (float)((double)dc * 1e6 / (double)cps);
 }
 
-/* Set calling thread to SCHED_FIFO at prio. */
 /* Priority inheritance is the QNX default for mutexes; set it explicitly anyway, so the
  * real-time argument doesn't rest on a default. */
 static inline int rt_pi_mutex_init(pthread_mutex_t *m)
@@ -55,6 +54,7 @@ static inline int rt_lock_memory(void)
     return mlockall(MCL_CURRENT | MCL_FUTURE);
 }
 
+/* Set calling thread to SCHED_FIFO at prio. */
 static inline int rt_set_prio(int prio)
 {
     struct sched_param sp;

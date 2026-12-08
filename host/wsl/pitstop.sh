@@ -58,7 +58,7 @@ cmd_up() {
 cmd_deploy() {
     # running binaries can't be overwritten: stop the demo first
     # (our SLM instance first, by pid, or it would restart what we stop)
-    tssh "mkdir -p /data/pitstop/bin /data/pitstop/www; [ -f /data/pitstop/slm.pid ] && kill -9 \$(cat /data/pitstop/slm.pid) >/dev/null 2>&1; rm -f /data/pitstop/slm.pid; for p in hog telemd pitstopd plantd balance_v1 balance_v2 v3_crash v3_slow v3_signflip v3_timebomb v3_drift v3_rogue v3_wear \$(cd /data/pitstop/bin && ls ai_* 2>/dev/null); do slay -9 -f -Q \$p >/dev/null 2>&1; done; sleep 1"
+    tssh "mkdir -p /data/pitstop/bin /data/pitstop/www; [ -f /data/pitstop/slm.pid ] && kill -9 \$(cat /data/pitstop/slm.pid) >/dev/null 2>&1; rm -f /data/pitstop/slm.pid; for p in hog telemd pitstopd plantd balance_v1 balance_v2 v3_crash v3_slow v3_signflip v3_timebomb v3_drift v3_rogue v3_wear v3_lag \$(cd /data/pitstop/bin && ls ai_* 2>/dev/null); do slay -9 -f -Q \$p >/dev/null 2>&1; done; sleep 1"
     scp "${SSH_OPTS[@]}" -P "$PORT" "$REPO/build/$ARCH/"* "root@127.0.0.1:/data/pitstop/bin/"
     # QNX SLM (System Launch and Monitor) from the SDP, for images built without it
     if [ -x "$SDP/target/qnx/$ARCH/usr/sbin/slm" ]; then

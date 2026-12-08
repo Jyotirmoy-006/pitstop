@@ -7,7 +7,7 @@ D=/data/pitstop
 # our SLM instance first (only ours, by pid), so it doesn't restart what we stop next
 [ -f "$D/slm.pid" ] && kill -9 "$(cat "$D/slm.pid")" >/dev/null 2>&1
 rm -f "$D/slm.pid"
-for p in hog telemd pitstopd plantd balance_v1 balance_v2 v3_crash v3_slow v3_signflip v3_timebomb v3_drift v3_rogue v3_wear \
+for p in hog telemd pitstopd plantd balance_v1 balance_v2 v3_crash v3_slow v3_signflip v3_timebomb v3_drift v3_rogue v3_wear v3_lag \
          $(cd "$D/bin" && ls ai_* 2>/dev/null); do
     slay -9 -f -Q "$p" >/dev/null 2>&1
 done

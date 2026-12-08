@@ -1,6 +1,6 @@
 /*
  * hog - CPU storm generator. Starts N threads that spin forever, one pinned per CPU,
- * at the priority the process was started with (pitstopd starts it at 15).
+ * at the priority the process was started with (pitstopd starts it at 9, HOG_PRIO).
  * Used to show that the 1 kHz live loop (prio 60) keeps its timing under full load.
  * SPDX-License-Identifier: MIT
  */

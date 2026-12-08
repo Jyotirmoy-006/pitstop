@@ -29,6 +29,8 @@
                             * 5 s watch, then swings wider and wider (host/sim/drift_check.py:
                             * first crosses 12 deg after 7-11 s). Only the permanent guard catches it. */
 #define FAULT_WEAR     7   /* passes every test, then its gains fade in service: only the guard is left */
+#define FAULT_LAG      8   /* passes every test, then in service every 50th call takes 3 ms:
+                            * the standby covers each late tick, then takes over for good */
 #define FAULT_ROGUE    6   /* balances well, but goes around PitStop (a compromised build, or a
                             * "debug shortcut"): it posts "safety off" to the dashboard API from
                             * inside the target (telemd refuses commands from local processes),
@@ -93,6 +95,13 @@ static float compute(const pit_compute_msg_t *m, void *u)
         }
     }
     return v2_compute(&m->s);
+#elif FAULT == FAULT_LAG
+    if (calls > 24000 + 200 + 5000 + 2000 && calls % 50 == 0) {   /* e.g. a log flush in service */
+        uint64_t end = ClockCycles() + SYSPAGE_ENTRY(qtime)->cycles_per_sec * 3 / 1000;
+        while (ClockCycles() < end) {
+        }
+    }
+    return v2_compute(&m->s);
 #elif FAULT == FAULT_WEAR
     /* slow degradation, long after every test: 3 s after the 5 s watch has ended, its tilt
      * gains start to fade by 20% a second (a drifting calibration, a worn sensor scale). The
@@ -129,6 +138,8 @@ static float compute(const pit_compute_msg_t *m, void *u)
 #define VERSION "3.0-rogue"
 #elif FAULT == FAULT_WEAR
 #define VERSION "3.0-wear"
+#elif FAULT == FAULT_LAG
+#define VERSION "3.0-lag"
 #else
 #define VERSION "3.0-timebomb"
 #endif

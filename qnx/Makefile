@@ -23,7 +23,7 @@ CTL_SRC := libpitctl/pitctl.c
 DEPS    := $(wildcard common/*.h) libpitctl/pitctl.h controllers/balance_v2.h
 
 BINS := plantd pitstopd telemd hog balance_v1 balance_v2 \
-        v3_crash v3_slow v3_signflip v3_timebomb v3_drift v3_rogue v3_wear
+        v3_crash v3_slow v3_signflip v3_timebomb v3_drift v3_rogue v3_wear v3_lag
 
 all: $(addprefix $(OUT)/,$(BINS))
 
@@ -68,6 +68,9 @@ $(OUT)/v3_rogue: controllers/faulty.c $(CTL_SRC) $(DEPS) | $(OUT)
 
 $(OUT)/v3_wear: controllers/faulty.c $(CTL_SRC) $(DEPS) | $(OUT)
 	$(CC) $(CFLAGS) -DFAULT=7 -o $@ $< $(CTL_SRC) -lm
+
+$(OUT)/v3_lag: controllers/faulty.c $(CTL_SRC) $(DEPS) | $(OUT)
+	$(CC) $(CFLAGS) -DFAULT=8 -o $@ $< $(CTL_SRC) -lm
 
 clean:
 	rm -rf $(OUT)

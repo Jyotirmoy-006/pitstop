@@ -130,6 +130,22 @@ def t_drift():
     assert f["act"] and f["act"]["v"] != "3.0-drift", "drift controller still in control"
     return f"passed the ghost lap but the guard caught it; {f['act']['n']} v{f['act']['v']} in control"
 
+def t_lag():
+    """v3 lag passes every test, then in service every 50th call takes 3 ms. Each late call is
+    cut off by the high-resolution budget timer and covered by the standby in the same tick;
+    after too many, the standby takes over for good."""
+    fo0 = frame()["fo"]
+    cmd("deploy v3_lag")
+    wait_for(lambda f: f["act"] and f["act"]["v"] == "3.0-lag", 30, "v3 lag promoted")
+    f = wait_for(lambda f: f["fo"] > fo0, 40, "failover")
+    ev = [e["m"] for e in f.get("ev", []) if "too many deadlines" in e["m"] or "missed 3" in e["m"]]
+    time.sleep(2)
+    f = frame()
+    assert not f["fallen"] and f["act"] and f["act"]["v"] == "2.0"
+    worst = ev[-1].split("worst call ")[1].split(" us")[0] if ev else "?"
+    return f"failed over to v2; worst call {worst} us against the 300 us budget"
+
+
 def t_actuator_truth():
     """Ground truth from plantd: steps with the motor cut while PitStop was in charge."""
     f = frame()
@@ -255,6 +271,7 @@ step("kill -9 active -> same-tick failover", t_kill)
 step("v3 slow drift caught (24 s ghost lap, guard as backstop)", t_drift)
 step("v3 rogue: direct actuator access refused by QNX, rejected", t_rogue)
 step("v3 wear: passes every test, fades in service, caught by the 12 deg guard", t_guard)
+step("v3 lag: slow in service, standby covers each late tick, then takes over", t_lag)
 step("actuator truth: no motor-cut steps under PitStop", t_actuator_truth)
 step("kill -9 pitstopd itself -> SLM restart, last good redeployed", t_supervisor)
 step("kill -9 plantd (the robot's driver) -> SLM restart, live loop reconnects", t_plant_restart)
