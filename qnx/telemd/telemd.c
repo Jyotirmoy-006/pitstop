@@ -37,6 +37,7 @@
 typedef struct {
     int fd;
     int sse;
+    int local;          /* connected from the target itself: may read, never command */
     uint64_t ev_seen;
     size_t rlen;
     char rbuf[12288];
@@ -45,7 +46,29 @@ typedef struct {
 static client_t cli[MAXCLI];
 static const pit_telem_t *T;
 static char wwwdir[256] = "/data/pitstop/www";
-static int demo_mode;          /* -d: allow the demo's fault-injection commands over HTTP */
+static int demo_mode;
+static unsigned local_refused;   /* commands refused from processes on the target */
+
+/* put a refused local command in the flight recorder (at most once a second) */
+static void report_local(const char *path)
+{
+    static uint64_t last_ns;
+    uint64_t now = rt_now_ns();
+    if (now - last_ns < 1000000000ULL) {
+        return;
+    }
+    last_ns = now;
+    char line[96];
+    int n = snprintf(line, sizeof(line), "secnote a process on the target tried POST %.24s; refused (%u so far)",
+                     path, local_refused);
+    int d = open(PITSTOP_DEV, O_WRONLY);
+    if (d >= 0) {
+        if (write(d, line, (size_t)n) < 0) {
+            /* nothing more to do: the HTTP client already got its 403 */
+        }
+        close(d);
+    }
+}          /* -d: allow the demo's fault-injection commands over HTTP */
 
 /* Fault injection exists for the demo (kill a controller, disarm the safety net, the naive
  * restart baseline, the CPU storm). A deployment runs telemd without -d, and then these are
@@ -179,7 +202,8 @@ static void do_cmd(int fd, const char *body, size_t len)
         line[i] = (char)ch;
     }
     line[len] = '\0';
-    if (strncmp(line, "register", 8) == 0) {   /* only controllers may register */
+    if (strncmp(line, "register", 8) == 0 || strncmp(line, "secnote", 7) == 0) {
+        /* only controllers register; only telemd itself writes security notes */
         reply(fd, "403 Forbidden", "text/plain", "forbidden\n", 10);
         return;
     }
@@ -310,18 +334,22 @@ static size_t json_ai(char *o, size_t cap)
     return n;
 }
 
-/* case-insensitive header lookup inside [buf, end); returns pointer to the value */
+/* case-insensitive header lookup in [buf, end); returns a pointer to the value. Only real
+ * header lines count: the name must start a line after the request line, so a query string
+ * like "/api/cmd?x-pitstop:" can't fake a header. */
 static const char *find_header(const char *buf, const char *end, const char *name)
 {
     size_t nl = strlen(name);
-    for (const char *p = buf; p + nl <= end; p++) {
+    const char *p = strstr(buf, "\r\n");          /* end of the request line */
+    while (p != NULL && p + 2 + nl <= end) {
+        p += 2;                                   /* start of a header line */
         size_t i = 0;
         while (i < nl) {
-            char a = p[i], b = name[i];
+            char a = p[i];
             if (a >= 'A' && a <= 'Z') {
                 a = (char)(a - 'A' + 'a');
             }
-            if (a != b) {
+            if (a != name[i]) {
                 break;
             }
             i++;
@@ -329,6 +357,7 @@ static const char *find_header(const char *buf, const char *end, const char *nam
         if (i == nl) {
             return p + nl;
         }
+        p = strstr(p, "\r\n");
     }
     return NULL;
 }
@@ -387,6 +416,15 @@ static int handle_request(client_t *c)
         /* A browser only sends a custom header from our own page (cross-site requests with one
          * need a CORS preflight, which telemd never grants), so another web site open in the
          * same browser can't post commands to the robot. */
+        if (c->local) {
+            /* a process on the target (a controller, or anything that got code execution) must
+             * not be able to command the robot through the dashboard */
+            static const char msg[] = "commands are not accepted from processes on the target\n";
+            reply(c->fd, "403 Forbidden", "text/plain", msg, sizeof(msg) - 1);
+            local_refused++;
+            report_local(path);
+            return 0;
+        }
         if (find_header(c->rbuf, end, "x-pitstop:") == NULL) {
             static const char msg[] = "missing X-PitStop header\n";
             reply(c->fd, "403 Forbidden", "text/plain", msg, sizeof(msg) - 1);
@@ -617,13 +655,22 @@ int main(int argc, char **argv)
         int nr = select(maxfd + 1, &rf, NULL, NULL, &tv);
 
         if (nr > 0 && FD_ISSET(ls, &rf)) {
-            int cfd = accept(ls, NULL, NULL);
+            struct sockaddr_in peer, self;
+            socklen_t pl = sizeof(peer), sl = sizeof(self);
+            int cfd = accept(ls, (struct sockaddr *)&peer, &pl);
             if (cfd >= 0) {
+                /* the operator's browser and host tools come in through the VM's port forward,
+                 * from another address. A connection whose source is this machine (loopback, or
+                 * our own address) comes from a process on the target, e.g. a controller. */
+                int local = getsockname(cfd, (struct sockaddr *)&self, &sl) != 0 ||
+                            (ntohl(peer.sin_addr.s_addr) >> 24) == 127 ||
+                            peer.sin_addr.s_addr == self.sin_addr.s_addr;
                 int placed = 0;
                 for (int i = 0; i < MAXCLI && !placed; i++) {
                     if (cli[i].fd < 0) {
                         memset(&cli[i], 0, sizeof(cli[i]));
                         cli[i].fd = cfd;
+                        cli[i].local = local;
                         placed = 1;
                     }
                 }

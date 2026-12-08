@@ -1,8 +1,8 @@
 <?xml version="1.0"?>
 <!--
   PitStop under QNX SLM (System Launch and Monitor). start.sh runs: slm pitstop-slm.xml
-  - order: plantd (the robot) -> pitstopd, which waits for /dev/cartpole; telemd waits for
-    pitstopd's shared memory itself;
+  - start: all three at once; pitstopd waits for /dev/cartpole, telemd for pitstopd's shared
+    memory, so the order sorts itself out and no restart cascades into another;
   - if any of them dies, SLM restarts it (repair = restart). A restarted pitstopd holds the
     robot with its safety net and redeploys the last good controller (see /data/pitstop/last_good).
   SPDX-License-Identifier: MIT
@@ -21,7 +21,9 @@
   <SLM:component name="pitstopd">
     <SLM:command>/data/pitstop/bin/pitstopd</SLM:command>
     <SLM:args>-b /data/pitstop/bin -l 0x1 -m 0x6 -o /data/pitstop/pitstopd.log</SLM:args>
-    <SLM:depend>plantd</SLM:depend>
+    <!-- no SLM:depend on plantd: SLM would restart pitstopd whenever plantd is restarted, and
+         lose the warm controllers. pitstopd waits for /dev/cartpole at start-up and reconnects
+         by itself if plantd is replaced. -->
     <SLM:waitfor wait="pathname">/dev/pitstop</SLM:waitfor>
     <SLM:repair>restart</SLM:repair>
   </SLM:component>

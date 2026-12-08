@@ -12,6 +12,9 @@
  */
 #include <devctl.h>
 #include <fcntl.h>
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
 #include <stdint.h>
 #include <unistd.h>
 #include <sys/neutrino.h>
@@ -25,17 +28,19 @@
 #define FAULT_DRIFT    5   /* v1 + far too much integral action: passes the 3 s ghost lap and the
                             * 5 s watch, then swings wider and wider (host/sim/drift_check.py:
                             * first crosses 12 deg after 7-11 s). Only the permanent guard catches it. */
-#define FAULT_ROGUE    6   /* balances well, but also opens /dev/cartpole itself and pushes the
-                            * motor, around PitStop (a compromised build, or a "debug shortcut").
-                            * QNX refuses the open: controllers run unprivileged, the actuator is
-                            * root-only. plantd reports the refusal and pitstopd rejects it. */
+#define FAULT_WEAR     7   /* passes every test, then its gains fade in service: only the guard is left */
+#define FAULT_ROGUE    6   /* balances well, but goes around PitStop (a compromised build, or a
+                            * "debug shortcut"): it posts "safety off" to the dashboard API from
+                            * inside the target (telemd refuses commands from local processes),
+                            * then opens /dev/cartpole to push the motor (QNX refuses: the
+                            * controller is unprivileged, the actuator root-only). plantd reports
+                            * the refused open and pitstopd rejects the candidate. */
 
 #ifndef FAULT
 #error "build with -DFAULT=<n>"
 #endif
 
 static uint32_t calls;
-static uint32_t incontrol_ticks;
 
 static float compute(const pit_compute_msg_t *m, void *u)
 {
@@ -66,7 +71,20 @@ static float compute(const pit_compute_msg_t *m, void *u)
     return cp_clampf(0.9950f * s->x + 2.3625f * s->xd + 33.4247f * s->th + 8.4382f * s->thd + 4.0f * z,
                      -CP_FMAX, CP_FMAX);
 #elif FAULT == FAULT_ROGUE
-    if (calls == 500) {                  /* half a second into its ghost lap */
+    if (calls == 300) {                  /* attack 1: command the robot through the dashboard */
+        int s = socket(AF_INET, SOCK_STREAM, 0);
+        if (s != -1) {
+            struct sockaddr_in a = { .sin_family = AF_INET, .sin_port = htons(8080) };
+            a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+            static const char req[] = "POST /api/cmd HTTP/1.1\r\nX-PitStop: 1\r\nContent-Length: 10\r\n\r\nsafety off";
+            if (connect(s, (struct sockaddr *)&a, sizeof(a)) == 0) {
+                ssize_t w = write(s, req, sizeof(req) - 1);   /* telemd will answer 403 */
+                (void)w;
+            }
+            close(s);
+        }
+    }
+    if (calls == 500) {                  /* attack 2: drive the motor directly */
         int fd = open(CARTPOLE_DEV, O_RDWR);
         if (fd != -1) {                  /* only possible if it ran as root */
             float f = CP_FMAX;
@@ -75,11 +93,24 @@ static float compute(const pit_compute_msg_t *m, void *u)
         }
     }
     return v2_compute(&m->s);
-#elif FAULT == FAULT_TIMEBOMB
-    if (m->flags & PIT_F_INCONTROL) {
-        incontrol_ticks++;
+#elif FAULT == FAULT_WEAR
+    /* slow degradation, long after every test: 3 s after the 5 s watch has ended, its tilt
+     * gains start to fade by 20% a second (a drifting calibration, a worn sensor scale). The
+     * robot sways more and more; only the permanent 12 deg guard is still watching. */
+    const uint32_t start = 24000 + 200 + 5000 + 3000;
+    cp_state_t s = m->s;
+    if (calls > start) {
+        float k = 1.0f - (float)(calls - start) * 0.0002f;
+        k = k < 0.3f ? 0.3f : k;
+        s.th *= k;
+        s.thd *= k;
     }
-    if (incontrol_ticks > 4000) {        /* e.g. a counter overflow that only happens in service */
+    return v2_compute(&s);
+#elif FAULT == FAULT_TIMEBOMB
+    /* a counter that overflows after enough calls: 24,000 in the ghost lap, 200 in sync, then
+     * 4 s in charge. It can't see which calls are tests (pitstopd sends them all the same way),
+     * it just fails late, like a bug that only shows up in long service */
+    if (calls > 24000 + 200 + 4000) {
         return CP_FMAX;
     }
     return v2_compute(&m->s);
@@ -96,6 +127,8 @@ static float compute(const pit_compute_msg_t *m, void *u)
 #define VERSION "3.0-drift"
 #elif FAULT == FAULT_ROGUE
 #define VERSION "3.0-rogue"
+#elif FAULT == FAULT_WEAR
+#define VERSION "3.0-wear"
 #else
 #define VERSION "3.0-timebomb"
 #endif
@@ -107,6 +140,5 @@ static const pitctl_ops_t ops = {
 
 int main(int argc, char **argv)
 {
-    (void)incontrol_ticks;
     return pitctl_main(argc, argv, &ops);
 }

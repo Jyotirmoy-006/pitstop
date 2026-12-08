@@ -21,7 +21,8 @@
 #define PIT_MSG_EXPORT   0x5102
 #define PIT_MSG_IMPORT   0x5103
 
-/* who is asking (controller may use it, e.g. for statistics) */
+/* why pitstopd is calling. Used inside pitstopd only: the message a controller receives always
+ * has flags 0, so a controller can't tell a ghost-lap call from one that drives the robot. */
 #define PIT_F_LIVE       0x0001  /* real sensor data                                  */
 #define PIT_F_INCONTROL  0x0002  /* reply will drive the real actuator this tick      */
 #define PIT_F_GHOST      0x0004  /* ghost-twin data during a ghost lap                */
@@ -29,8 +30,8 @@
 typedef struct {
     uint16_t type;
     uint16_t flags;
-    uint32_t seq;
-    float t;              /* seconds since pitstopd start (or ghost-lap time) */
+    uint32_t seq;         /* calls to this controller so far                        */
+    float t;              /* seconds since pitstopd start, for every kind of call     */
     cp_state_t s;
 } pit_compute_msg_t;
 

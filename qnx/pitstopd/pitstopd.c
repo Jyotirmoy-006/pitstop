@@ -187,10 +187,15 @@ static int ctl_call(ctl_t *c, uint16_t flags, float t, const cp_state_t *s, floa
 {
     pit_compute_msg_t m;
     pit_compute_reply_t r;
+    /* Every call looks the same to the controller, whatever it is for (ghost lap, sync, in
+     * control, standby): no mode flag, the supervisor's wall clock, a per-controller counter.
+     * Otherwise a controller could behave well only while it is being tested. */
+    (void)flags;
+    (void)t;
     m.type = PIT_MSG_COMPUTE;
-    m.flags = flags;
-    m.seq = (uint32_t)cur_tick;
-    m.t = t;
+    m.flags = 0;
+    m.seq = c->calls;
+    m.t = now_t;
     m.s = *s;
     uint64_t to = (uint64_t)BUDGET_US * 1000ULL;
     uint64_t c0 = ClockCycles();
@@ -299,11 +304,11 @@ static int plant_get(cp_status_t *st)
     return devctl(plant_fd, DCMD_CARTPOLE_GET, st, sizeof(*st), NULL) == EOK ? 0 : -1;
 }
 
-static void plant_set(float f)
+static int plant_set(float f)
 {
     uint64_t to = PLANT_TIMEOUT_NS;
     TimerTimeout(CLOCK_MONOTONIC, _NTO_TIMEOUT_SEND | _NTO_TIMEOUT_REPLY, NULL, &to, NULL);
-    devctl(plant_fd, DCMD_CARTPOLE_SET, &f, sizeof(f), NULL);
+    return devctl(plant_fd, DCMD_CARTPOLE_SET, &f, sizeof(f), NULL) == EOK ? 0 : -1;
 }
 
 /* ------------------------------------------------------------------ live thread */
@@ -332,7 +337,7 @@ static void *live_thread(void *arg)
     float jp50 = 0, jp99 = 0, jp999 = 0, jmax_all = 0;
     uint64_t prev_stale = 0, prev_cut = 0, plant_stale = 0, plant_cut = 0;
     int have_prev_plant = 0, prev_safety = 1;
-    uint32_t prev_denied = 0;
+    uint32_t prev_denied = 0, plant_fails = 0;
     static float fwin[LAT_WIN];
     float fpeak = 0;
     static uint16_t busy_win[LAT_WIN];
@@ -359,8 +364,23 @@ static void *live_thread(void *arg)
             if (prev_safety) {
                 uncontrolled++;     /* no sensor reading -> no command written this tick */
             }
+            /* 50 failed reads in a row: plantd was probably restarted (SLM), so our connection
+             * is to a process that no longer exists. Reconnect to the new one. */
+            if (++plant_fails % 50 == 0) {
+                int nfd = open(CARTPOLE_DEV, O_RDWR);
+                if (nfd != -1) {
+                    int old = plant_fd;
+                    plant_fd = nfd;
+                    close(old);
+                    ev(EV_WARN, "robot connection lost; reconnected to " CARTPOLE_DEV " after %u failed reads",
+                       plant_fails);
+                    plant_fails = 0;
+                    have_prev_plant = 0;    /* the new plantd's counters start from zero */
+                }
+            }
             continue;
         }
+        plant_fails = 0;
         if (have_prev_plant && st.denied_opens != prev_denied) {
             sec_pid = st.denied_pid;            /* the shadow thread names and removes it */
             __sync_synchronize();
@@ -433,6 +453,14 @@ static void *live_thread(void *arg)
                     fabsf(st.s.th) > GUARD_RAD;
         if (roll || guard) {
             pthread_mutex_lock(&g.lock);
+            if (g.active != a) {
+                /* the roles changed since this tick's snapshot (the shadow thread promoted or
+                 * removed a controller): don't blame whoever is active now for a's tilt */
+                pthread_mutex_unlock(&g.lock);
+                roll = guard = 0;
+            }
+        }
+        if (roll || guard) {            /* still holding g.lock from the check above */
             g.guard_from = cur_tick + GUARD_GRACE;
             ctl_t *bad = g.active;
             g.active = g.standby;
@@ -478,9 +506,7 @@ static void *live_thread(void *arg)
         prev_safety = safety;
         have_prev_plant = 1;
 
-        if (isfinite(u)) {
-            plant_set(cp_clampf(u, -CP_FMAX, CP_FMAX));
-        }
+        int written = isfinite(u) && plant_set(cp_clampf(u, -CP_FMAX, CP_FMAX)) == 0;
         /* whole-tick busy time: read sensors + controller + any failover + write motor */
         float busy = rt_cyc_to_us(ClockCycles() - c_wake, cps);
         unsigned bb = (unsigned)(busy / LAT_BIN_US);
@@ -491,7 +517,7 @@ static void *live_thread(void *arg)
         busy_win[wi] = (uint16_t)bb;
         busy_hist[bb]++;
         bwin[wi] = busy;
-        if (!isfinite(u) && safety) {
+        if (!written && safety) {
             uncontrolled++;     /* measured, not assumed: PitStop was in charge and nobody drove the motor */
         }
         /* with the safety net off (the deliberate "naive restart" baseline) gaps are the point of
@@ -758,6 +784,7 @@ static void start_candidate(const char *bin, unsigned init_ms, int naive)
  * SLM restarts it; the new instance holds the robot with its safety net and sends this one
  * through the full pipeline again. start.sh removes the file for a fresh demo. ---- */
 static char statefile[512] = "/data/pitstop/last_good";
+static char last_saved[48];           /* shadow thread only */
 
 static void save_last_good(const char *bin)
 {
@@ -911,6 +938,22 @@ static void *shadow_thread(void *arg)
                 break;
             }
             handle_command(line);
+        }
+
+        /* ---- recovery state: remember whichever controller is in charge once the pipeline is
+         * idle. A rollback, guard trip or failover changes it too, so a restart never brings
+         * back a version that was removed. ---- */
+        {
+            char cur[48] = "";
+            pthread_mutex_lock(&g.lock);
+            if (g.phase == PH_IDLE && g.active && g.active->coid >= 0 && !g.active->doomed) {
+                snprintf(cur, sizeof(cur), "%s", g.active->bin);
+            }
+            pthread_mutex_unlock(&g.lock);
+            if (cur[0] && strcmp(cur, last_saved) != 0) {
+                save_last_good(cur);
+                snprintf(last_saved, sizeof(last_saved), "%s", cur);
+            }
         }
 
         /* ---- access control: did a controller try to open the actuator? ---- */
@@ -1114,7 +1157,6 @@ static void *shadow_thread(void *arg)
                 g.phase = PH_IDLE;
                 g.watch_until = 0;
                 pthread_mutex_unlock(&g.lock);
-                save_last_good(active->bin);    /* what a restarted pitstopd redeploys */
                 if (standby) {
                     ev(EV_GOOD, "%s confirmed after %d s watch; v%s kept as warm standby",
                        ctl_label(active, lb, sizeof(lb)), WATCH_MS / 1000, standby->version);
@@ -1361,12 +1403,28 @@ static int io_write(resmgr_context_t *ctp, io_write_t *msg, RESMGR_OCB_T *ocb)
         } else {
             rc = ESRCH;
         }
+    } else if (strcmp(buf, "crash plantd") == 0) {
+        /* demo: the robot's driver dies. SLM restarts it, the live loop reconnects */
+        struct _server_info si;
+        if (ConnectServerInfo(0, plant_fd, &si) == -1) {
+            return errno;
+        }
+        ev(EV_BAD, "operator: kill -9 plantd, the robot's driver (pid %d)", (int)si.pid);
+        kill(si.pid, SIGKILL);
     } else if (strcmp(buf, "crash") == 0) {
         /* demo: the supervisor itself dies, as hard as it gets. SLM restarts it. Reply to the
          * writer first; the SIGKILL comes 100 ms later, once the dashboard has the event */
         ev(EV_BAD, "operator: kill -9 pitstopd itself (pid %d)", (int)getpid());
         pthread_t th;
         pthread_create(&th, NULL, suicide_thread, NULL);
+    } else if (strncmp(buf, "secnote ", 8) == 0) {
+        /* telemd: it refused a command from a process on the target (see telemd.c) */
+        for (const char *p = buf + 8; *p; p++) {
+            if ((unsigned char)*p < 0x20 || (unsigned char)*p > 0x7e) {
+                return EINVAL;
+            }
+        }
+        ev(EV_BAD, "SECURITY: dashboard API: %.80s", buf + 8);
     } else if (strncmp(buf, "note ", 5) == 0) {
         /* "note <info|good|warn|bad> <text>": host tools (the AI pit crew) write to the log */
         char lvl[8] = "";

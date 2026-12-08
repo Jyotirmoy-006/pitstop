@@ -176,17 +176,35 @@ def t_rogue():
     pitstopd rejects the candidate."""
     r0 = frame()["rej"]
     cmd("deploy v3_rogue")
-    seen, t0, f = False, time.time(), None
+    seen, seen_api, t0, f = False, False, time.time(), None
     while time.time() - t0 < 40:
         f = frame()
-        seen |= recent(f, "SECURITY")
+        seen |= any(e["m"].startswith("SECURITY") and "cartpole" in e["m"] for e in f.get("ev", []))
+        seen_api |= recent(f, "SECURITY: dashboard API")
         if f["rej"] > r0 and idle(f):
             break
         time.sleep(0.2)
     assert f["rej"] > r0, "rogue controller was not rejected"
-    assert seen, "no SECURITY event"
+    assert seen, "no SECURITY event for the actuator"
+    assert seen_api, "no SECURITY event for the dashboard API attempt"
+    assert f["safety"], "the rogue managed to switch the safety net off"
     assert f["act"] and f["act"]["v"] == "2.0" and not f["fallen"]
-    return "open of /dev/cartpole refused by QNX, candidate rejected, v2 still in control"
+    return ("POST 'safety off' from the target refused by telemd, open of /dev/cartpole refused by QNX, "
+            "candidate rejected, v2 still in control")
+
+
+def t_guard():
+    """v3 wear passes the ghost lap and the 5 s watch, then its tilt gains fade. Only the
+    permanent 12 deg guard is left to catch it."""
+    f0 = frame()
+    cmd("deploy v3_wear")
+    wait_for(lambda f: f["act"] and f["act"]["v"] == "3.0-wear", 30, "v3 wear promoted")
+    f = wait_for(lambda f: f.get("gd", 0) > f0.get("gd", 0), 40, "guard trip")
+    time.sleep(3)
+    f = frame()
+    assert not f["fallen"], "robot fell"
+    assert f["act"] and f["act"]["v"] == "2.0", "v2 not back in control"
+    return "promoted after a clean ghost lap and watch, faded in service, caught by the 12 deg guard; v2 in control"
 
 
 def t_supervisor():
@@ -207,6 +225,18 @@ def t_supervisor():
             f"robot stayed up; v{f['act']['v']} redeployed through the ghost lap")
 
 
+def t_plant_restart():
+    """kill -9 plantd, the robot's driver. SLM restarts it (the simulated robot restarts
+    upright, like rebooted hardware); pitstopd's live loop reconnects and keeps control."""
+    cmd("crash plantd")
+    f = wait_for(lambda f: recent(f, "robot connection lost; reconnected"), 20, "live loop reconnected")
+    time.sleep(3)
+    f = frame()
+    assert not f["fallen"], "robot fell after the driver restart"
+    assert f["act"], "no controller in charge"
+    return f"SLM restarted plantd, live loop reconnected, v{f['act']['v']} still in control, robot up"
+
+
 def t_naive():
     cmd("naive balance_v2")
     f = wait_for(lambda f: f["ph"] == 0 and f["gap"] > 0, 20, "naive restart complete")
@@ -224,8 +254,10 @@ step("v3 time-bomb rolled back (and how far it tilted)", t_timebomb_peak)
 step("kill -9 active -> same-tick failover", t_kill)
 step("v3 slow drift caught (24 s ghost lap, guard as backstop)", t_drift)
 step("v3 rogue: direct actuator access refused by QNX, rejected", t_rogue)
+step("v3 wear: passes every test, fades in service, caught by the 12 deg guard", t_guard)
 step("actuator truth: no motor-cut steps under PitStop", t_actuator_truth)
 step("kill -9 pitstopd itself -> SLM restart, last good redeployed", t_supervisor)
+step("kill -9 plantd (the robot's driver) -> SLM restart, live loop reconnects", t_plant_restart)
 step("naive restart baseline", t_naive)
 try:
     cmd("reset")
