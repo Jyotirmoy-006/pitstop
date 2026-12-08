@@ -56,6 +56,7 @@ Wrong claims were corrected. The bugs and gaps found were fixed and re-verified 
 5. **The "gentle" goal** used under-sampled peaks.
 6. **Actuator counts were attributed to the wrong mode.** The stale and motor-cut steps that `plantd` reports since the previous tick were credited to the safety mode of the current tick. Steps from a naive restart (safety net off) could be counted against PitStop if the net was switched back on in between. They are now attributed to the previous tick's mode.
 7. **A fallen rod stopped at a fixed 90°**, lying inside the rail. It now comes to rest where the cell geometry puts it: on the rail tray (about 110°) or on the top corner of an end-stop post (`cp_rest_angle` in `qnx/common/cartpole_model.h`). Upright, these limits are all beyond 90°, so the balancing dynamics are unchanged.
+8. **The guard fired on a robot that had already fallen.** After a naive restart (the baseline the regression uses to show what PitStop prevents), the rod lay on the tray and the 12° guard kept reporting a trip, which mixed the baseline's result with guard events. The guard now skips a fallen robot (`!st.fallen` in `qnx/pitstopd/pitstopd.c`): once the rod is down there is nothing left to guard, and the fall itself is already reported.
 
 ## 4. Known limitations (not fixed; stated plainly)
 

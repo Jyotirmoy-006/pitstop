@@ -403,8 +403,10 @@ static void *live_thread(void *arg)
         int roll = watching && src == SRC_ACTIVE && fabsf(st.s.th) > ENVELOPE_RAD;
         /* the guard holds off for GUARD_GRACE ticks after any change of controller: one that has
          * just taken over a tilted robot (after a rollback the pole keeps leaning to ~13 deg while
-         * it recovers) must not be blamed for the state it inherited */
-        int guard = !watching && src == SRC_ACTIVE && tick >= g.guard_from && fabsf(st.s.th) > GUARD_RAD;
+         * it recovers) must not be blamed for the state it inherited. It also stays quiet once the
+         * robot is already down (e.g. after a naive restart): no controller can be blamed for that */
+        int guard = !watching && src == SRC_ACTIVE && tick >= g.guard_from && !st.fallen &&
+                    fabsf(st.s.th) > GUARD_RAD;
         if (roll || guard) {
             pthread_mutex_lock(&g.lock);
             g.guard_from = cur_tick + GUARD_GRACE;
